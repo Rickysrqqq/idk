@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CyberLaser — Code Ad (9:16)</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  canvas{height:100vh;max-width:100vw;aspect-ratio:9/16;display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+/* =====================================================================
+   CYBERLASER — code-made motion ad.  720x1280 logical, 15 s, 9:16.
+   render(t) is a pure function of time, so it can be played live in the
+   browser OR stepped frame-by-frame for an mp4 export (see render.js).
+   Edit the COPY block to change the text.
+   ===================================================================== */
+const COPY = {
+  code: [
+    [['const','#ff2d6f'],[' laser = ','#dfe6ff'],['new','#ff2d6f'],[' Beam','#ffd166'],['({ power: ','#dfe6ff'],['100','#ffb86b'],[' });','#dfe6ff']],
+    [['laser','#dfe6ff'],['.focus','#19f0ff'],['(','#dfe6ff'],['"sharp"','#b6ff6b'],[')','#dfe6ff'],['.ignite','#19f0ff'],['();','#dfe6ff']],
+    [['await','#ff2d6f'],[' laser','#dfe6ff'],['.deploy','#19f0ff'],['(','#dfe6ff'],['"cyberlaser.us"','#b6ff6b'],[');','#dfe6ff']],
+  ],
+  words: ['BEAM','FOCUS','PULSE','SCAN','LIGHT','CODE','PRECISION','POWER','SPEED','IGNITE'],
+  logo: ['CYBER','LASER'],
+  tagline: 'LIGHT, ENGINEERED.',
+  url: '> cyberlaser.us',
+};
+
+const W = 720, H = 1280, DUR = 15;
+const S = +(new URLSearchParams(location.search).get('s') || 1);
+const cv = document.getElementById('c');
+cv.width = W * S; cv.height = H * S;
+const ctx = cv.getContext('2d');
+
+const CY = '#19f0ff', MG = '#ff2d6f', BG = '#04050b';
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eo3 = t => 1 - Math.pow(1 - t, 3);
+const eio3 = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+const MONO = '"SF Mono","Menlo","Consolas","DejaVu Sans Mono","Liberation Mono",monospace';
+const SANS = '"Arial Black","Impact","DejaVu Sans","Liberation Sans",sans-serif';
+const CX = W / 2, CYc = H / 2;
+
+/* ---------- logo layout + particle targets sampled from the wordmark ---------- */
+const off = document.createElement('canvas'); off.width = W; off.height = H;
+const o = off.getContext('2d');
+o.font = `900 100px ${SANS}`;
+const widest = Math.max(...COPY.logo.map(s => o.measureText(s).width));
+const FS = 100 * 560 / widest;
+const LOGO_Y = [540, 540 + FS * 1.05];
+o.clearRect(0, 0, W, H); o.fillStyle = '#fff'; o.textAlign = 'center'; o.textBaseline = 'middle';
+o.font = `900 ${FS}px ${SANS}`;
+COPY.logo.forEach((s, i) => o.fillText(s, CX, LOGO_Y[i]));
+const px = o.getImageData(0, 0, W, H).data;
+const TARGETS = [];
+for (let y = 0; y < H; y += 4) for (let x = 0; x < W; x += 4) if (px[(y * W + x) * 4 + 3] > 128) TARGETS.push([x, y]);
+const LOGO_TOP = LOGO_Y[0] - FS * .6, LOGO_BOT = LOGO_Y[1] + FS * .6;
+
+/* ---------- particles, bucketed by colour so we set fillStyle only ~24x per frame ---------- */
+const NB = 24, R = rng(7);
+const BUCKETS = Array.from({ length: NB }, () => []);
+TARGETS.forEach(([tx, ty]) => {
+  const r = 30 + Math.pow(R(), .65) * 540;
+  const p = { tx, ty, r, a: Math.floor(R() * 4) * 1.5708 + (R() - .5) * .8, w: R() * .6 + .7, st: R(), sz: 1.2 + R() * 1.6 };
+  BUCKETS[Math.min(NB - 1, Math.floor(r / 560 * NB))].push(p);
+});
+const BCOL = BUCKETS.map((_, i) => `hsl(${lerp(325, 188, i / (NB - 1))},100%,${lerp(68, 60, i / (NB - 1))}%)`);
+
+/* ---------- drawing helpers ---------- */
+function spaced(text, x, y, sp) {           // centred, letter-spaced text
+  const ws = [...text].map(c => ctx.measureText(c).width);
+  const total = ws.reduce((a, b) => a + b, 0) + sp * (text.length - 1);
+  let cx = x - total / 2; const al = ctx.textAlign; ctx.textAlign = 'left';
+  [...text].forEach((c, i) => { ctx.fillText(c, cx, y); cx += ws[i] + sp; });
+  ctx.textAlign = al;
+}
+function glowLine(x0, y0, x1, y1, w, col, blur) {
+  ctx.save(); ctx.lineCap = 'round'; ctx.shadowColor = col; ctx.shadowBlur = blur;
+  ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.shadowBlur = 0; ctx.strokeStyle = '#fff'; ctx.lineWidth = w * .45; ctx.stroke(); ctx.restore();
+}
+function ring(t, t0, col) {
+  const u = seg(t, t0, t0 + 1.0); if (u <= 0 || u >= 1) return;
+  ctx.save(); ctx.globalAlpha = (1 - u) * .8; ctx.strokeStyle = col; ctx.lineWidth = 3 + 10 * (1 - u);
+  ctx.shadowColor = col; ctx.shadowBlur = 24;
+  ctx.beginPath(); ctx.arc(CX, CYc, eo3(u) * 900, 0, 6.283); ctx.stroke(); ctx.restore();
+}
+
+/* ---------- scene 1: laser engraves code ---------- */
+const CODE_X = 66, CODE_Y0 = 540, CODE_DY = 66, CODE_FS = 25;
+const lineT0 = i => .4 + i * .8;
+function codeWidth(tokens) { return tokens.reduce((a, [s]) => a + ctx.measureText(s).width, 0); }
+function drawCode(t) {
+  ctx.font = `600 ${CODE_FS}px ${MONO}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const burn = seg(t, 2.85, 3.4);
+  COPY.code.forEach((tokens, i) => {
+    const y = CODE_Y0 + i * CODE_DY, tw = codeWidth(tokens);
+    const p = seg(t, lineT0(i), lineT0(i) + .7), reveal = CODE_X + tw * p;
+    const dx = burn > 0 ? (hash(i * 3 + Math.floor(t * 40)) - .5) * 70 * Math.sin(burn * Math.PI) : 0;
+    const alpha = (1 - burn) * clamp(p * 6);
+    if (alpha <= 0) return;
+    ctx.save(); ctx.globalAlpha = alpha; ctx.translate(dx, 0);
+    // gutter
+    ctx.fillStyle = '#4a5280'; ctx.font = `500 18px ${MONO}`; ctx.fillText(String(i + 1).padStart(2, '0'), 24, y);
+    ctx.font = `600 ${CODE_FS}px ${MONO}`;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, y - 34, reveal, 68); ctx.clip();
+    let x = CODE_X; ctx.shadowColor = 'rgba(255,45,111,.55)'; ctx.shadowBlur = 8;
+    tokens.forEach(([s, c]) => { ctx.fillStyle = c; ctx.fillText(s, x, y); x += ctx.measureText(s).width; });
+    ctx.restore();
+    if (p > 0 && p < 1) {                      // hot engraved edge + beam + sparks
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createLinearGradient(reveal - 90, 0, reveal, 0);
+      g.addColorStop(0, 'rgba(255,45,111,0)'); g.addColorStop(1, 'rgba(255,140,170,.55)');
+      ctx.fillStyle = g; ctx.fillRect(reveal - 90, y - 24, 90, 48);
+      const bg = ctx.createLinearGradient(0, 0, 0, y);
+      bg.addColorStop(0, 'rgba(255,45,111,0)'); bg.addColorStop(.7, 'rgba(255,45,111,.55)'); bg.addColorStop(1, '#fff');
+      ctx.strokeStyle = bg; ctx.lineWidth = 3; ctx.shadowColor = MG; ctx.shadowBlur = 18;
+      ctx.beginPath(); ctx.moveTo(reveal, 0); ctx.lineTo(reveal, y); ctx.stroke();
+      const rg = ctx.createRadialGradient(reveal, y, 0, reveal, y, 60);
+      rg.addColorStop(0, 'rgba(255,255,255,.95)'); rg.addColorStop(.25, 'rgba(255,90,140,.6)'); rg.addColorStop(1, 'rgba(255,45,111,0)');
+      ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(reveal, y, 60, 0, 6.283); ctx.fill();
+      for (let j = 0; j < 16; j++) {
+        const age = (t * 4 + j / 16) % 1, c = Math.floor(t * 4 + j / 16);
+        const ang = -Math.PI * (.05 + .9 * hash(j * 7.1 + c)), sp = 60 + 150 * hash(j + c * 3.3 + i);
+        const sx = reveal + Math.cos(ang) * sp * age, sy = y + Math.sin(ang) * sp * age + 260 * age * age;
+        ctx.globalAlpha = (1 - age); ctx.fillStyle = j % 3 ? '#ffb0c8' : '#fff';
+        ctx.fillRect(sx, sy, 2.4, 2.4);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  });
+  if (t < lineT0(0) + .05 && Math.floor(t * 4) % 2 === 0) {   // blinking caret before the first line
+    ctx.fillStyle = CY; ctx.fillRect(CODE_X, CODE_Y0 - 14, 12, 28);
+  }
+}
+
+/* ---------- scene 2/3: vortex -> wordmark, orbiting words ---------- */
+function drawVortex(t) {
+  if (t < 3.0) return;
+  const s = eo3(seg(t, 3.0, 4.2));
+  // warm core glow
+  const gl = ctx.createRadialGradient(CX, CYc, 0, CX, CYc, 520 * s + 1);
+  gl.addColorStop(0, 'rgba(255,45,111,.30)'); gl.addColorStop(.45, 'rgba(25,240,255,.07)'); gl.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gl; ctx.fillRect(0, 0, W, H);
+  const dim = 1 - .55 * seg(t, 9.6, 10.6);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .85 * dim;
+  BUCKETS.forEach((b, bi) => {
+    ctx.fillStyle = BCOL[bi];
+    for (const p of b) {
+      const th = p.a + p.r * .008 + t * p.w * (2.2 / (.35 + p.r / 160));
+      const vx = CX + Math.cos(th) * p.r * s, vy = CYc + Math.sin(th) * p.r * s * .94;
+      const e = eio3(seg(t, 7.0 + p.st * .9, 8.9 + p.st * .9));
+      const x = lerp(vx, p.tx, e) + (e > .99 ? Math.sin(t * 3 + p.tx) * .8 : 0);
+      const y = lerp(vy, p.ty, e) + (e > .99 ? Math.cos(t * 3 + p.ty) * .8 : 0);
+      const z = p.sz * (1 + .4 * (1 - e));
+      ctx.fillRect(x, y, z, z);
+      if (e < .6) {                               // motion trail along the spiral
+        for (let q = 1; q <= 3; q++) {
+          const tq = th - q * .045 * (1.6 / (.35 + p.r / 160) + .4), eq = e * (1 - q * .08);
+          const qx = lerp(CX + Math.cos(tq) * p.r * s, p.tx, eq), qy = lerp(CYc + Math.sin(tq) * p.r * s * .94, p.ty, eq);
+          const zq = z * (1 - q * .22); ctx.fillRect(qx, qy, zq, zq);
+        }
+      }
+    }
+  });
+  ctx.restore();
+}
+function drawWords(t) {
+  const a0 = 3.5, a1 = 7.6; if (t < a0 || t > a1) return;
+  const pull = eio3(seg(t, 6.4, 7.5));
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let k = 0; k < 22; k++) {
+    const word = COPY.words[k % COPY.words.length];
+    const r0 = 110 + (k * 53 % 400), r = r0 * (1 - pull) * (1 + .15 * Math.sin(t + k));
+    const ang = k * 2.39996 + t * (.45 + 120 / r0 * .55) * (k % 2 ? 1 : -1);
+    const x = CX + Math.cos(ang) * r, y = CYc + Math.sin(ang) * r * .94;
+    const fade = seg(t, a0 + k * .05, a0 + k * .05 + .5) * (1 - seg(t, 7.0, 7.6));
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang + Math.PI / 2 * (k % 2 ? 1 : -1) + (k % 2 ? 0 : Math.PI));
+    ctx.globalAlpha = fade * clamp(.35 + r0 / 500);
+    ctx.font = `700 ${14 + r0 / 16}px ${MONO}`;
+    ctx.fillStyle = k % 4 === 0 ? '#fff' : k % 2 ? CY : MG;
+    ctx.fillText(word, 0, 0); ctx.restore();
+  }
+  ctx.restore();
+}
+
+/* ---------- scene 4: laser-printed logo + URL ---------- */
+function drawLogo(t) {
+  if (t < 9.1) return;
+  const u = eio3(seg(t, 9.2, 10.4)), by = lerp(LOGO_TOP - 10, LOGO_BOT + 10, u);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, by); ctx.clip();
+  const g = ctx.createLinearGradient(0, LOGO_TOP, 0, LOGO_BOT);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(.55, '#aef6ff'); g.addColorStop(1, '#ff7aa8');
+  ctx.fillStyle = g; ctx.shadowColor = CY; ctx.shadowBlur = 26 + 8 * Math.sin(t * 3);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `900 ${FS}px ${SANS}`;
+  COPY.logo.forEach((s, i) => ctx.fillText(s, CX, LOGO_Y[i]));
+  ctx.restore();
+  if (u > 0 && u < 1) {                         // the scanning beam itself
+    ctx.save(); const bg = ctx.createLinearGradient(0, 0, W, 0);
+    bg.addColorStop(0, 'rgba(255,45,111,0)'); bg.addColorStop(.5, '#fff'); bg.addColorStop(1, 'rgba(255,45,111,0)');
+    ctx.strokeStyle = bg; ctx.lineWidth = 4; ctx.shadowColor = MG; ctx.shadowBlur = 34;
+    ctx.beginPath(); ctx.moveTo(0, by); ctx.lineTo(W, by); ctx.stroke(); ctx.restore();
+  }
+  // tagline
+  const ta = seg(t, 10.6, 11.2);
+  if (ta > 0) {
+    ctx.save(); ctx.globalAlpha = ta; ctx.fillStyle = '#9aa6d6'; ctx.font = `600 22px ${MONO}`;
+    ctx.textBaseline = 'middle'; spaced(COPY.tagline, CX, LOGO_BOT + 70 - 10 * (1 - eo3(ta)), 7); ctx.restore();
+  }
+  // URL pill
+  const pa = eo3(seg(t, 11.0, 11.6));
+  if (pa > 0) {
+    const pw = 480 * pa, ph = 88, py = LOGO_BOT + 150;
+    ctx.save(); ctx.translate(CX, py);
+    ctx.fillStyle = 'rgba(8,12,28,.85)'; ctx.strokeStyle = CY; ctx.lineWidth = 2; ctx.shadowColor = CY; ctx.shadowBlur = 20 + 8 * Math.sin(t * 4);
+    ctx.beginPath(); ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 44); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+    const n = Math.floor(seg(t, 11.5, 12.7) * COPY.url.length);
+    ctx.font = `700 38px ${MONO}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    const cw = ctx.measureText('M').width, tw = cw * COPY.url.length; let x = -tw / 2;
+    for (let i = 0; i < n; i++) { ctx.fillStyle = i < 2 ? MG : i < 12 ? '#fff' : CY; ctx.fillText(COPY.url[i], x, 2); x += cw; }
+    if (Math.floor(t * 2.5) % 2 === 0 || n < COPY.url.length) { ctx.fillStyle = CY; ctx.fillRect(x + 2, -17, 3, 34); }
+    ctx.restore();
+  }
+}
+
+/* ---------- background + HUD ---------- */
+function drawBG(t) {
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(25,240,255,.055)'; ctx.lineWidth = 1; ctx.beginPath();
+  const off = (t * 18) % 60;
+  for (let x = 0; x <= W; x += 60) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+  for (let y = -60 + off; y <= H; y += 60) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+}
+function drawHUD(t) {
+  const vg = ctx.createRadialGradient(CX, CYc, 300, CX, CYc, 820);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.75)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.strokeStyle = 'rgba(25,240,255,.55)'; ctx.lineWidth = 2;
+  const m = 34, L = 26;
+  [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]].forEach(([x, y, a, b]) => {
+    ctx.beginPath(); ctx.moveTo(x + a * L, y); ctx.lineTo(x, y); ctx.lineTo(x, y + b * L); ctx.stroke();
+  });
+  ctx.fillStyle = 'rgba(154,166,214,.7)'; ctx.font = `500 15px ${MONO}`; ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left'; ctx.fillText('CYBERLASER // AD_01', 52, 62);
+  ctx.textAlign = 'right'; ctx.fillText(`T+${t.toFixed(2).padStart(5, '0')}s`, W - 52, 62);
+  ctx.fillStyle = 'rgba(25,240,255,.18)'; ctx.fillRect(52, H - 62, W - 104, 3);
+  ctx.fillStyle = CY; ctx.fillRect(52, H - 62, (W - 104) * clamp(t / DUR), 3);
+  ctx.restore();
+}
+
+/* ---------- master ---------- */
+function render(t) {
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  drawBG(t);
+  ctx.save();                                              // slow push-in + hit kicks
+  const k = 1 + .03 * t / DUR + .03 * Math.exp(-Math.max(0, t - 3.0) * 7) * (t >= 3 ? 1 : 0)
+              + .025 * Math.exp(-Math.max(0, t - 10.3) * 8) * (t >= 10.3 ? 1 : 0);
+  ctx.translate(CX, CYc); ctx.scale(k, k); ctx.translate(-CX, -CYc);
+  drawCode(t); drawVortex(t); drawWords(t); drawLogo(t);
+  ring(t, 3.0, MG); ring(t, 10.3, CY);
+  ctx.restore();
+  if (t >= 3.0 && t < 3.35) { ctx.fillStyle = `rgba(255,255,255,${(1 - seg(t, 3.0, 3.35)) * .8})`; ctx.fillRect(0, 0, W, H); }
+  drawHUD(t);
+}
+window.render = render; window.DUR = DUR;
+
+/* live preview: loops; click to restart */
+if (!new URLSearchParams(location.search).has('export')) {
+  let t0 = performance.now();
+  cv.addEventListener('click', () => t0 = performance.now());
+  (function loop(now) { render(((now - t0) / 1000) % DUR); requestAnimationFrame(loop); })(performance.now());
+}
+</script>
+</body>
+</html>

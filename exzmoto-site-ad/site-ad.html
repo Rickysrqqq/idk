@@ -1,0 +1,240 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Bebas;src:url(fonts/bebas.ttf)}
+@font-face{font-family:BarlowC;font-weight:700;src:url(fonts/barlowc700.ttf)}
+@font-face{font-family:DMS;font-weight:700;src:url(fonts/dmsans.ttf)}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:540px;height:960px;overflow:hidden;background:#04060d}
+#stage{position:absolute;inset:0;overflow:hidden;background:#04060d}
+canvas{position:absolute;left:0;top:0;width:540px;height:960px}
+#phoneWrap{position:absolute;left:0;top:0;width:540px;height:960px;perspective:1100px;pointer-events:none}
+#phone{position:absolute;left:135px;top:262px;width:270px;height:585px;border-radius:40px;background:#0a0d16;
+ box-shadow:0 0 0 2px #2a3350,0 0 0 7px #0d111c,0 0 60px 6px rgba(37,99,235,.55),0 40px 80px rgba(0,0,0,.7);transform-style:preserve-3d}
+#screen{position:absolute;left:7px;top:7px;right:7px;bottom:7px;border-radius:33px;overflow:hidden;background:#000}
+#strip{position:absolute;left:0;top:0;width:256px;will-change:transform}
+#notch{position:absolute;left:50%;top:10px;width:70px;height:18px;margin-left:-35px;border-radius:12px;background:#000;z-index:3}
+#glare{position:absolute;inset:0;border-radius:33px;background:linear-gradient(115deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,0) 32%);z-index:4}
+</style></head><body>
+<div id="stage">
+ <canvas id="bg" width="1080" height="1920"></canvas>
+ <div id="phoneWrap"><div id="phone"><div id="screen"><img id="strip" src="site_strip.jpg"><div id="notch"></div><div id="glare"></div></div></div></div>
+ <canvas id="fg" width="1080" height="1920"></canvas>
+</div>
+<script>
+const W=540,H=960,BLUE='#2563eb',BLUE2='#60a5fa';
+const bg=document.getElementById('bg').getContext('2d'),fg=document.getElementById('fg').getContext('2d');
+bg.scale(2,2);fg.scale(2,2);
+const strip=document.getElementById('strip'),phone=document.getElementById('phone');
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const eio=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const eout=x=>1-Math.pow(1-x,3);
+const eback=x=>{const c=1.70158+1;return 1+c*Math.pow(x-1,3)+1.70158*Math.pow(x-1,2)};
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+/* ---------- particle wordmark targets ---------- */
+let targets=[],parts=[],dust=[],ready=false;
+function buildTargets(){
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+  x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.font='150px Bebas';x.fillText('EXZ MOTO',W/2,430);
+  const d=x.getImageData(0,0,W,H).data;
+  for(let y=0;y<H;y+=2)for(let xx=0;xx<W;xx+=2){if(d[(y*W+xx)*4+3]>128)targets.push([xx,y])}
+  const r=rng(7);
+  parts=targets.map(t=>({tx:t[0],ty:t[1],a:r()*6.283,rad:120+r()*620,del:r()*.55,sz:.6+r()*.7,hue:r(),sw:(r()-.5)*5}));
+  dust=Array.from({length:260},()=>({x:r()*W,y:r()*H,s:.4+r()*1.4,sp:6+r()*26,ph:r()*6.28,hue:r()}));
+}
+function cProg(t){ // 0..1 convergence of the particle wordmark
+  if(t<3.2){ if(t<2.2) return 1; return 1-eio(clamp((t-2.2)/.85)); }
+  if(t>=12.55) return eio(clamp((t-12.55)/1.5));
+  return 0;
+}
+function pAlpha(t){ if(t<3.3) return 1-clamp((t-2.9)/.4); if(t<12.3) return 0; return clamp((t-12.3)/.4)}
+
+function drawBG(t){
+  const g=bg;g.globalCompositeOperation='source-over';
+  g.fillStyle='#04060d';g.fillRect(0,0,W,H);
+  const pulse=.85+.15*Math.sin(t*2.2);
+  let rg=g.createRadialGradient(W/2,H*.56,10,W/2,H*.56,520);
+  rg.addColorStop(0,`rgba(37,99,235,${.42*pulse})`);rg.addColorStop(.45,'rgba(20,50,140,.18)');rg.addColorStop(1,'rgba(4,6,13,0)');
+  g.fillStyle=rg;g.fillRect(0,0,W,H);
+  // perspective floor grid
+  g.save();g.globalAlpha=.35;g.strokeStyle='#1d3a8a';g.lineWidth=1;
+  const hz=640,off=(t*40)%48;
+  for(let i=0;i<14;i++){const yy=hz+Math.pow((i*48+off)/48,1.55)*10;if(yy<H){g.globalAlpha=.35*clamp((yy-hz)/200);g.beginPath();g.moveTo(0,yy);g.lineTo(W,yy);g.stroke()}}
+  g.globalAlpha=.22;for(let i=-10;i<=10;i++){g.beginPath();g.moveTo(W/2+i*18,hz);g.lineTo(W/2+i*95,H);g.stroke()}
+  g.restore();
+  // dust
+  g.globalCompositeOperation='lighter';
+  for(const p of dust){
+    const y=((p.y-t*p.sp)%H+H)%H,x=p.x+Math.sin(t*.6+p.ph)*10;
+    const a=.25+.25*Math.sin(t*2+p.ph);
+    g.fillStyle=p.hue>.75?`rgba(147,197,253,${a})`:`rgba(255,255,255,${a*.6})`;
+    g.beginPath();g.arc(x,y,p.s,0,6.283);g.fill();
+  }
+  // wordmark particles
+  const c=cProg(t),pa=pAlpha(t);
+  if(pa>0){
+    const cx=W/2,cy=H/2;
+    for(const p of parts){
+      let lt;
+      // intro stagger: before 2.2 use per-particle delay; at end use delay too
+      if(t<2.2) lt=eio(clamp((t-p.del)/1.3)); else if(t<3.2) lt=c; else lt=eio(clamp((t-12.55-p.del*.6)/1.1));
+      const sw=(1-lt)*p.sw+(t>3?0:0);
+      const ang=p.a+sw,rr=p.rad*(1+(1-lt)*.6);
+      const sx=cx+Math.cos(ang)*rr,sy=cy+Math.sin(ang)*rr*.75;
+      const x=sx+(p.tx-sx)*lt,y=sy+(p.ty-sy)*lt;
+      const a=pa*(.25+.75*lt);
+      g.fillStyle=p.hue>.7?`rgba(96,165,250,${a})`:`rgba(255,255,255,${a})`;
+      g.fillRect(x,y,p.sz*1.7,p.sz*1.7);
+    }
+  }
+}
+
+/* ---------- foreground pieces ---------- */
+function pill(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function chip(g,t,t0,t1,x,y,text,sub,dir){
+  if(t<t0||t>t1)return;
+  const inn=clamp((t-t0)/.45),out=clamp((t1-t)/.3);
+  const s=eback(inn)*eout(out),a=clamp(inn*3)*out;
+  const bob=Math.sin(t*2+x)*3;
+  g.save();g.translate(x,y+bob);g.scale(s,s);g.globalAlpha=a;
+  g.font='700 15px BarlowC';const tw=g.measureText(text).width;
+  g.font='11px BarlowC';const sw=sub?g.measureText(sub).width:0;
+  const w=Math.max(tw,sw)+34,h=sub?46:32;
+  const ox=dir<0?-w:0;
+  g.shadowColor='rgba(37,99,235,.7)';g.shadowBlur=22;
+  g.fillStyle='rgba(10,14,28,.88)';pill(g,ox,-h/2,w,h,h/2>16?16:h/2);g.fill();
+  g.shadowBlur=0;g.strokeStyle='rgba(96,165,250,.7)';g.lineWidth=1.2;g.stroke();
+  g.fillStyle=BLUE2;g.beginPath();g.arc(ox+15,sub?-8:0,3.5,0,6.283);g.fill();
+  g.fillStyle='#fff';g.textBaseline='middle';g.textAlign='left';g.font='700 15px BarlowC';g.fillText(text,ox+26,sub?-8:1);
+  if(sub){g.fillStyle='#93a4c8';g.font='11px BarlowC';g.fillText(sub,ox+26,10)}
+  g.restore();
+}
+function kinetic(g,t,t0,t1,text,y,size,color,sub){
+  if(t<t0||t>t1+.4)return;
+  g.save();g.font=`${size}px Bebas`;g.textBaseline='alphabetic';
+  const tw=g.measureText(text).width;let x=W/2-tw/2;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i],cw=g.measureText(ch).width;
+    const ti=(t-t0-i*.028)/.38,to=(t-t1-i*.012)/.3;
+    const inn=eout(clamp(ti)),out=clamp(to);
+    const a=inn*(1-out);
+    if(a>0&&ch!==' '){
+      g.globalAlpha=a;g.save();g.translate(x+cw/2,y+(1-inn)*46-out*40);g.rotate((1-inn)*.25);g.scale(1,.4+.6*inn);
+      g.fillStyle=color;g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=24;g.textAlign='center';g.fillText(ch,0,0);g.restore();
+    }
+    x+=cw;
+  }
+  if(sub){const sa=clamp((t-t0-.35)/.3)*(1-clamp((t-t1)/.25));g.globalAlpha=sa;g.fillStyle='#9db4e8';g.font='700 15px BarlowC';g.textAlign='center';
+    g.save();g.translate(W/2,y+26);g.fillText(sub.split('').join(String.fromCharCode(8202)),0,0);g.restore()}
+  g.restore();
+}
+const WORDS=['SURRON','TALARIA','E RIDE PRO','YOZMA','TUTTIO','BRAKES','TITANIUM','FENDERS','ROTORS','FOOT BRAKES','SHIFT LOCKS','CARBON FIBER','BLACK FRIDAY','FREE US SHIPPING','PRE-ORDERS','ULTRA BEE','LBX','MX3/MX4','SUSPENSION','DECALS','HARDWARE','AMBASSADOR'];
+function wordVortex(g,t,t0,t1){
+  if(t<t0||t>t1)return;
+  const u=(t-t0)/(t1-t0);
+  g.save();g.translate(W/2,H*.5);g.textAlign='center';g.textBaseline='middle';
+  const n=WORDS.length;
+  for(let i=0;i<n;i++){
+    const ring=i%3,k=Math.floor(i/3);
+    const base=(k/(n/3))*6.283+ring*.9;
+    const rad0=330-ring*80,rad=rad0*(1-eio(clamp(u*1.15-.1)))*.92+30;
+    const ang=base+u*5.2*(ring%2?-1:1);
+    const sc=eback(clamp((u*1.6-i*.02)))*(.5+ (1-u)*.9);
+    const a=clamp(u*5-i*.03)*(1-clamp((u-.78)/.22));
+    const x=Math.cos(ang)*rad*1.0,y=Math.sin(ang)*rad*.85;
+    g.save();g.translate(x,y);g.rotate(ang+Math.PI/2*(ring%2?-1:1)+.0);g.scale(sc,sc);g.globalAlpha=a;
+    g.font=`${30+ring*4}px Bebas`;g.fillStyle=(i%4==0)?BLUE2:'#fff';g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=14;
+    g.fillText(WORDS[i],0,0);g.restore();
+  }
+  g.restore();
+}
+function ripple(g,t,t0,x,y){
+  const u=(t-t0)/.7;if(u<0||u>1)return;
+  g.save();g.globalAlpha=(1-u)*.9;g.strokeStyle='#fff';g.lineWidth=3*(1-u)+1;
+  g.beginPath();g.arc(x,y,6+u*34,0,6.283);g.stroke();
+  g.globalAlpha=.35*(1-u);g.fillStyle=BLUE2;g.beginPath();g.arc(x,y,16*(1-u*.3),0,6.283);g.fill();g.restore();
+}
+function endCard(g,t){
+  const t0=13.7;if(t<t0)return;
+  const a=eout(clamp((t-t0)/.5));
+  g.save();g.globalAlpha=a;g.textAlign='center';g.textBaseline='middle';
+  // button
+  const by=640+ (1-a)*30,bw=300,bh=60,bx=W/2-bw/2;
+  const pulse=1+.025*Math.sin((t-t0)*7);
+  g.translate(W/2,by);g.scale(pulse,pulse);g.translate(-W/2,-by);
+  g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=30;
+  const gr=g.createLinearGradient(bx,0,bx+bw,0);gr.addColorStop(0,'#2563eb');gr.addColorStop(1,'#3b82f6');
+  g.fillStyle=gr;pill(g,bx,by-bh/2,bw,bh,30);g.fill();g.shadowBlur=0;
+  g.fillStyle='#fff';g.font='700 26px DMS';g.fillText('exzmoto.us',W/2,by+1);
+  g.restore();
+  g.save();g.globalAlpha=clamp((t-t0-.3)/.4);g.textAlign='center';g.fillStyle='#9db4e8';g.font='700 14px BarlowC';
+  g.fillText('FREE US SHIPPING OVER $250  ·  PRE-ORDERS CANCEL FREE BEFORE THEY SHIP'.split('').join(String.fromCharCode(8202)),W/2,716);g.restore();
+}
+
+/* ---------- phone choreography ---------- */
+const SCR=[[3.0,0],[3.6,0],[4.35,960],[5.0,960],[5.75,1340],[6.7,1340],[7.45,2230],[8.0,2230],[8.8,3470],[9.4,3470],[10.9,4850],[11.2,4850]];
+function scrollY(t){
+  if(t<=SCR[0][0])return 0;
+  for(let i=1;i<SCR.length;i++){ if(t<=SCR[i][0]){const [a,ya]=SCR[i-1],[b,yb]=SCR[i];const u=(t-a)/(b-a);return ya+(yb-ya)*(yb===ya?0:eio(u));}}
+  return SCR[SCR.length-1][1];
+}
+function phoneState(t){
+  let s=1.12,ty=0,rx=0,ry=0,op=1,rz=0;
+  const inn=clamp((t-2.45)/.85);
+  if(t<2.45) op=0;
+  else{ const e=eout(inn);s=(.72+.28*e)*1.12;ty=(1-e)*160;ry=(1-e)*-38;rx=(1-e)*14;op=clamp(inn*2.5); }
+  if(t>3.3&&t<11.2){ry+=Math.sin((t-3.3)*.9)*7;rx+=Math.cos((t-3.3)*.7)*2.5;ty+=Math.sin(t*1.7)*3}
+  if(t>=11.2){const e=eio(clamp((t-11.2)/.7));s*=(1-e*.82);rz=e*-160;ry+=e*70;op=1-clamp((t-11.2)/.7);}
+  return {s,ty,rx,ry,op,rz};
+}
+
+function render(t){
+  if(!ready) return;
+  drawBG(t);
+  const P=phoneState(t);
+  phone.style.opacity=P.op;
+  phone.style.transform=`translateY(${P.ty}px) rotateX(${P.rx}deg) rotateY(${P.ry}deg) rotateZ(${P.rz}deg) scale(${P.s})`;
+  strip.style.transform=`translateY(${-scrollY(t)*256/430}px)`;
+  const g=fg;g.clearRect(0,0,W,H);
+  g.globalCompositeOperation='source-over';
+
+  // intro tagline (above particles)
+  if(t<3.1){const a=clamp((t-1.5)/.4)*(1-clamp((t-2.7)/.35));
+    g.save();g.globalAlpha=a;g.fillStyle='#60a5fa';g.font='700 15px BarlowC';g.textAlign='center';
+    g.fillText('SURRON · TALARIA · E RIDE PRO · YOZMA'.split('').join(String.fromCharCode(8202)),W/2,560);g.restore();}
+
+  { const aI=clamp((t-1.4)/.4)*(1-clamp((t-2.7)/.35)), aE=clamp((t-13.4)/.5); const a2=Math.max(aI,aE);
+    if(a2>0){g.save();g.globalAlpha=a2;g.fillStyle='#bcd0ff';g.font='700 17px BarlowC';g.textAlign='center';
+    g.fillText('E-MOTO PARTS  ·  SHIPS FROM THE US'.split('').join(String.fromCharCode(8202)),W/2,500);g.restore();} }
+  // headlines
+  kinetic(g,t,3.0,4.2,'STOP HARDER.',130,92,'#fff','RIDE LONGER');
+  kinetic(g,t,4.4,5.45,'BLACK FRIDAY',130,92,'#fff','DEALS ON SELECTED PRODUCTS');
+  kinetic(g,t,5.8,7.2,'SHOP BY BIKE',130,92,'#fff','8 BIKES · 148 PRODUCTS');
+  kinetic(g,t,7.55,8.6,'THE ESSENTIALS',130,92,'#fff','BRAKES · SUSPENSION · APPAREL');
+  kinetic(g,t,8.9,10.45,'REAL PARTS.',130,92,BLUE2,'REAL PRICES');
+  kinetic(g,t,10.6,11.4,'NO FLUFF.',130,92,'#fff','JUST PARTS');
+
+  // chips around the phone
+  chip(g,t,3.45,4.5,18,330,'FREE US SHIPPING','OVER $250',1);
+  chip(g,t,4.6,5.6,520,380,'BLACK FRIDAY','SELECTED DEALS ON SALE',-1);
+  chip(g,t,6.1,7.2,18,430,'148 PRODUCTS','8 BIKES',1);
+  chip(g,t,7.7,8.8,522,330,'FOOT BRAKES','MOTO BRAKES',-1);
+  chip(g,t,9.0,10.1,18,470,'$59.99','LEWIS 220x3 REAR ROTOR',1);
+  chip(g,t,9.7,10.8,522,560,'$118.99','LBX BRAKE MOUNT + ROTOR',-1);
+  chip(g,t,10.4,11.3,18,640,'SHIPS FROM THE US',null,1);
+
+  // tap on hero button
+  ripple(g,t,3.25,W/2,639);
+  wordVortex(g,t,11.3,13.2);
+  endCard(g,t);
+  // vignette
+  g.save();const v=g.createRadialGradient(W/2,H/2,300,W/2,H/2,700);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(0,0,0,.55)');g.fillStyle=v;g.fillRect(0,0,W,H);g.restore();
+}
+(async()=>{
+  await Promise.all([document.fonts.load('150px Bebas'),document.fonts.load('700 20px BarlowC'),document.fonts.load('700 20px DMS')]);
+  await document.fonts.ready;
+  await new Promise(r=>{ if(strip.complete)r();else strip.onload=r });
+  buildTargets();ready=true;render(0);window.__ready=true;
+})();
+</script></body></html>

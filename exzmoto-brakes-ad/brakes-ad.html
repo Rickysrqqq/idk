@@ -1,0 +1,257 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Bebas;src:url(fonts/bebas.ttf)}
+@font-face{font-family:BarlowC;font-weight:700;src:url(fonts/barlowc700.ttf)}
+@font-face{font-family:DMS;font-weight:700;src:url(fonts/dmsans.ttf)}
+*{margin:0;padding:0}
+html,body{width:540px;height:960px;overflow:hidden;background:#04060d}
+canvas{position:absolute;left:0;top:0;width:540px;height:960px}
+</style></head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+const W=540,H=960,BLUE2='#60a5fa';
+const g=document.getElementById('c').getContext('2d');g.scale(2,2);
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const eio=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const eout=x=>1-Math.pow(1-x,3);
+const eback=x=>{const c=2.70158;return 1+c*Math.pow(x-1,3)+1.70158*Math.pow(x-1,2)};
+const lerp=(a,b,u)=>a+(b-a)*u;
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const load=s=>new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=s});
+let IMG={},parts=[],dust=[],ready=false;
+const PC={x:270,y:500,w:400};            // product centre & width
+function prodRect(im){const h=PC.w*im.height/im.width;return{x:PC.x-PC.w/2,y:PC.y-h/2,w:PC.w,h}}
+
+function sampleTargets(draw,step){
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');draw(x);
+  const d=x.getImageData(0,0,W,H).data,out=[];
+  for(let y=0;y<H;y+=step)for(let xx=0;xx<W;xx+=step)if(d[(y*W+xx)*4+3]>140)out.push([xx,y]);
+  return out;
+}
+function build(){
+  const r=rng(11);
+  const A=sampleTargets(x=>{const R=prodRect(IMG.silver);x.drawImage(IMG.silver,R.x,R.y,R.w,R.h)},3);
+  const B=sampleTargets(x=>{x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.font='150px Bebas';x.fillText('EXZMOTO',W/2,430)},2);
+  parts=A.map(a=>{const b=B[Math.floor(r()*B.length)];return{ax:a[0],ay:a[1],bx:b[0],by:b[1],a:r()*6.283,rad:140+r()*620,del:r()*.6,sz:.7+r()*.8,hue:r(),sw:(r()-.5)*5}});
+  dust=Array.from({length:260},()=>({x:r()*W,y:r()*H,s:.4+r()*1.4,sp:6+r()*26,ph:r()*6.28,hue:r()}));
+}
+
+/* ---------- background ---------- */
+function drawBG(t){
+  g.globalCompositeOperation='source-over';g.fillStyle='#04060d';g.fillRect(0,0,W,H);
+  const pulse=.85+.15*Math.sin(t*2.2);
+  const rg=g.createRadialGradient(W/2,H*.52,10,W/2,H*.52,500);
+  rg.addColorStop(0,`rgba(37,99,235,${.45*pulse})`);rg.addColorStop(.45,'rgba(20,50,140,.2)');rg.addColorStop(1,'rgba(4,6,13,0)');
+  g.fillStyle=rg;g.fillRect(0,0,W,H);
+  g.save();g.strokeStyle='#1d3a8a';g.lineWidth=1;const hz=700,off=(t*40)%48;
+  for(let i=0;i<12;i++){const yy=hz+Math.pow((i*48+off)/48,1.55)*10;if(yy<H){g.globalAlpha=.3*clamp((yy-hz)/200);g.beginPath();g.moveTo(0,yy);g.lineTo(W,yy);g.stroke()}}
+  g.globalAlpha=.2;for(let i=-10;i<=10;i++){g.beginPath();g.moveTo(W/2+i*18,hz);g.lineTo(W/2+i*95,H);g.stroke()}g.restore();
+  g.globalCompositeOperation='lighter';
+  for(const p of dust){const y=((p.y-t*p.sp)%H+H)%H,x=p.x+Math.sin(t*.6+p.ph)*10,a=.25+.25*Math.sin(t*2+p.ph);
+    g.fillStyle=p.hue>.75?`rgba(147,197,253,${a})`:`rgba(255,255,255,${a*.6})`;g.beginPath();g.arc(x,y,p.s,0,6.283);g.fill()}
+  g.globalCompositeOperation='source-over';
+}
+/* ---------- particles: product forms (0-2.3), later wordmark (12.9+) ---------- */
+function drawParticles(t){
+  let mode,lt,alpha;
+  if(t<3.0){mode='A';alpha=1-clamp((t-2.2)/.7)}
+  else if(t>=12.4){mode='B';alpha=clamp((t-12.4)/.4)}
+  else return;
+  g.globalCompositeOperation='lighter';
+  const cx=W/2,cy=H/2;
+  for(const p of parts){
+    if(mode==='A')lt=eio(clamp((t-p.del)/1.45));
+    else lt=eio(clamp((t-12.4-p.del*.6)/1.15));
+    const tx=mode==='A'?p.ax:p.bx,ty=mode==='A'?p.ay:p.by;
+    const ang=p.a+(1-lt)*p.sw,rr=p.rad*(1+(1-lt)*.6);
+    const sx=cx+Math.cos(ang)*rr,sy=cy+Math.sin(ang)*rr*.75;
+    const x=sx+(tx-sx)*lt,y=sy+(ty-sy)*lt,a=alpha*(.25+.75*lt);
+    g.fillStyle=p.hue>.7?`rgba(96,165,250,${a})`:`rgba(255,255,255,${a})`;
+    g.fillRect(x,y,p.sz*1.7,p.sz*1.7);
+  }
+  g.globalCompositeOperation='source-over';
+}
+
+/* ---------- ui helpers ---------- */
+function rr(x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+const SP=s=>s.split('').join(String.fromCharCode(8202));
+function kinetic(t,t0,t1,text,y,size,color,sub){
+  if(t<t0||t>t1+.4)return;
+  g.save();g.font=`${size}px Bebas`;const tw=g.measureText(text).width;let x=W/2-tw/2;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i],cw=g.measureText(ch).width;
+    const inn=eout(clamp((t-t0-i*.028)/.38)),out=clamp((t-t1-i*.012)/.3),a=inn*(1-out);
+    if(a>0&&ch!==' '){g.globalAlpha=a;g.save();g.translate(x+cw/2,y+(1-inn)*46-out*40);g.rotate((1-inn)*.25);g.scale(1,.4+.6*inn);
+      g.fillStyle=color;g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=24;g.textAlign='center';g.fillText(ch,0,0);g.restore()}
+    x+=cw;
+  }
+  if(sub){g.globalAlpha=clamp((t-t0-.35)/.3)*(1-clamp((t-t1)/.25));g.fillStyle='#9db4e8';g.font='700 15px BarlowC';g.textAlign='center';g.fillText(SP(sub),W/2,y+26)}
+  g.restore();
+}
+function chip(t,t0,t1,x,y,text,sub,dir){
+  if(t<t0||t>t1)return;
+  const inn=clamp((t-t0)/.45),out=clamp((t1-t)/.3),s=eback(inn)*eout(out),a=clamp(inn*3)*out;
+  g.save();g.translate(x,y+Math.sin(t*2+x)*3);g.scale(s,s);g.globalAlpha=a;
+  g.font='700 15px BarlowC';const tw=g.measureText(text).width;g.font='11px BarlowC';const sw=sub?g.measureText(sub).width:0;
+  const w=Math.max(tw,sw)+34,h=sub?46:32,ox=dir<0?-w:0;
+  g.shadowColor='rgba(37,99,235,.7)';g.shadowBlur=22;g.fillStyle='rgba(10,14,28,.9)';rr(ox,-h/2,w,h,Math.min(16,h/2));g.fill();
+  g.shadowBlur=0;g.strokeStyle='rgba(96,165,250,.7)';g.lineWidth=1.2;g.stroke();
+  g.fillStyle=BLUE2;g.beginPath();g.arc(ox+15,sub?-8:0,3.5,0,6.283);g.fill();
+  g.fillStyle='#fff';g.textBaseline='middle';g.textAlign='left';g.font='700 15px BarlowC';g.fillText(text,ox+26,sub?-8:1);
+  if(sub){g.fillStyle='#93a4c8';g.font='11px BarlowC';g.fillText(sub,ox+26,10)}
+  g.restore();
+}
+// callout: dot on product -> elbow line -> label
+function callout(t,t0,t1,px,py,lx,ly,text,sub){
+  if(t<t0||t>t1)return;
+  const inn=clamp((t-t0)/.6),out=clamp((t1-t)/.3),a=out;
+  g.save();g.globalAlpha=a;
+  const u=eio(inn),mx=lerp(px,lx,.5);
+  g.strokeStyle='rgba(147,197,253,.95)';g.lineWidth=1.4;g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=8;
+  g.beginPath();g.moveTo(px,py);
+  const p1=clamp(u*2),p2=clamp(u*2-1);
+  g.lineTo(lerp(px,mx,p1),lerp(py,ly,p1));if(p2>0)g.lineTo(lerp(mx,lx,p2),ly);g.stroke();
+  g.shadowBlur=0;
+  const ring=1+.5*Math.sin((t-t0)*6);
+  g.fillStyle='#fff';g.beginPath();g.arc(px,py,3.5,0,6.283);g.fill();
+  g.globalAlpha=a*.5*(1-(ring-1)/1);g.strokeStyle='#60a5fa';g.beginPath();g.arc(px,py,6*ring+3,0,6.283);g.stroke();
+  g.restore();
+  if(p2>0)chip(t,t0+.45,t1,lx,ly,text,sub,lx>W/2?-1:1);
+}
+
+/* ---------- product drawing ---------- */
+function drawProduct(im,t,opts){
+  const R=prodRect(im),{alpha=1,ry=0,float=0,scale=1,cx=PC.x,cy=PC.y}=opts;
+  g.save();g.globalAlpha=alpha;g.translate(cx,cy+float);g.scale(scale*Math.cos(ry)*.0+scale,scale);
+  g.transform(1,0,Math.sin(ry)*.12,1,0,0); // slight shear sells the turn
+  g.scale(Math.max(.82,Math.cos(ry)),1);
+  g.shadowColor='rgba(96,165,250,.55)';g.shadowBlur=40;
+  g.drawImage(im,-R.w/2,-R.h/2,R.w,R.h);g.restore();
+}
+function sweep(im,t,t0,dur,opts){ // diagonal light sweep clipped to product alpha
+  const u=(t-t0)/dur;if(u<0||u>1)return;
+  const R=prodRect(im),c=document.createElement('canvas');c.width=1080;c.height=1920;const x=c.getContext('2d');x.scale(2,2);
+  const {float=0,cx=PC.x,cy=PC.y,scale=1}=opts;
+  x.translate(cx,cy+float);x.scale(scale,scale);x.drawImage(im,-R.w/2,-R.h/2,R.w,R.h);
+  x.globalCompositeOperation='source-atop';x.setTransform(2,0,0,2,0,0);
+  const p=lerp(-200,W+200,eio(u)),gr=x.createLinearGradient(p-90,H/2-90,p+90,H/2+90);
+  gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(.5,'rgba(190,220,255,.95)');gr.addColorStop(1,'rgba(255,255,255,0)');
+  x.fillStyle=gr;x.fillRect(0,0,W,H);
+  g.save();g.globalCompositeOperation='lighter';g.drawImage(c,0,0,W,H);g.restore();
+}
+
+/* ---------- scenes ---------- */
+const WORDS=['CNC MACHINED','BILLET ALUMINUM','ROTOR GUARD','BOLT-ON','ULTRA BEE','BRAKE BRACKET','POLISHED','BLACK ANODIZED','HEAVY DUTY ROTOR','LBX','E RIDE','PRECISION','STOP HARDER','RIDE LONGER','OEM FIT','TWO-TONE','ENGRAVED','EXZMOTO','FRONT BRAKE KIT','SHIPS FROM THE US','BLACK FRIDAY','MOTO BRAKES'];
+function vortex(t,t0,t1){
+  if(t<t0||t>t1)return;const u=(t-t0)/(t1-t0),n=WORDS.length;
+  g.save();g.translate(W/2,H*.5);g.textAlign='center';g.textBaseline='middle';
+  for(let i=0;i<n;i++){
+    const ring=i%3,k=Math.floor(i/3),base=(k/(n/3))*6.283+ring*.9;
+    const rad=(330-ring*80)*(1-eio(clamp(u*1.15-.1)))*.92+30,ang=base+u*5.2*(ring%2?-1:1);
+    const sc=eback(clamp(u*1.6-i*.02))*(.5+(1-u)*.9),a=clamp(u*5-i*.03)*(1-clamp((u-.78)/.22));
+    g.save();g.translate(Math.cos(ang)*rad,Math.sin(ang)*rad*.85);g.rotate(ang+Math.PI/2*(ring%2?-1:1));g.scale(sc,sc);g.globalAlpha=a;
+    g.font=`${30+ring*4}px Bebas`;g.fillStyle=(i%4==0)?BLUE2:'#fff';g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=14;g.fillText(WORDS[i],0,0);g.restore();
+  }
+  g.restore();
+}
+function counter(t,t0,x,y,to,pre){
+  const u=eout(clamp((t-t0)/1.0));return pre+Math.round(to*u);
+}
+function render(t){
+  if(!ready)return;
+  drawBG(t);drawParticles(t);
+  g.globalCompositeOperation='source-over';
+  const fl=Math.sin(t*1.6)*5;
+
+  /* S1: product materialises 1.6-2.6, hero hold to 6.9 */
+  const heroIn=clamp((t-1.7)/.9), heroOut=clamp((t-6.9)/.55);
+  const ry=(t>2.6?Math.sin((t-2.6)*1.1)*.45:0);
+  const sc=lerp(.9,1,eout(heroIn))*(1-.08*heroOut);
+  if(t>1.7&&t<7.5){
+    const alpha=heroIn*(1-heroOut);
+    // silver/black swap with expanding circle wipe 5.1->5.9
+    const sw=eio(clamp((t-5.1)/.8));
+    if(sw<1)drawProduct(IMG.silver,t,{alpha,ry,float:fl,scale:sc});
+    if(sw>0){g.save();g.beginPath();g.arc(PC.x+170,PC.y+170,lerp(0,560,sw),0,6.283);g.clip();
+      drawProduct(IMG.black,t,{alpha,ry,float:fl,scale:sc});g.restore();
+      if(sw<1){g.save();g.strokeStyle='rgba(147,197,253,.8)';g.lineWidth=3;g.shadowColor='#2563eb';g.shadowBlur=18;g.globalAlpha=1-sw*.8;g.beginPath();g.arc(PC.x+170,PC.y+170,lerp(0,560,sw),0,6.283);g.stroke();g.restore()}}
+    sweep(IMG.silver,t,2.1,.9,{float:fl,scale:sc});
+  }
+  // headlines
+  kinetic(t,2.0,4.1,'ULTRA BEE',140,104,'#fff','BRAKE BRACKET + ROTOR GUARD');
+  kinetic(t,4.2,5.9,'TWO FINISHES.',140,92,BLUE2,'POLISHED SILVER · BLACK ANODIZED');
+  kinetic(t,6.0,6.9,'MADE TO STOP.',140,92,'#fff','');
+  // callouts (silver)
+  const R=prodRect(IMG.silver),px=f=>R.x+R.w*f[0],py=f=>R.y+R.h*f[1]+fl;
+  callout(t,2.9,4.1,px([.45,.38]),py([.45,.38]),505,250,'CNC MACHINED','BILLET ALUMINUM',-1);
+  callout(t,3.4,4.6,px([.17,.83]),py([.17,.83]),34,760,'ROTOR GUARD','POLISHED CUTOUTS',1);
+  callout(t,3.9,5.0,px([.12,.05]),py([.12,.05]),30,212,'BOLT-ON','FITS LBX / E RIDE',1);
+  // finish toggle pill
+  if(t>4.4&&t<6.9){const a=clamp((t-4.4)/.4)*(1-clamp((t-6.5)/.4));g.save();g.globalAlpha=a;
+    const sw=eio(clamp((t-5.1)/.8)),x=170,y=832;
+    g.fillStyle='rgba(10,14,28,.92)';g.strokeStyle='rgba(96,165,250,.7)';g.lineWidth=1.2;rr(x,y,200,40,20);g.fill();g.stroke();
+    g.fillStyle='#2563eb';rr(x+4+sw*98,y+4,94,32,16);g.fill();
+    g.fillStyle='#fff';g.font='700 14px BarlowC';g.textAlign='center';g.textBaseline='middle';g.fillText('SILVER',x+51,y+21);g.fillText('BLACK',x+149,y+21);g.restore()}
+
+  /* S2: macro loupe 7.1-10.0 */
+  if(t>6.95&&t<10.3){
+    const a=clamp((t-6.95)/.5)*(1-clamp((t-9.8)/.5));
+    const u=clamp((t-7.0)/3.0),zoom=lerp(1.0,1.25,eio(u));
+    const cw=460,ch=560,cx0=W/2-cw/2,cy0=250;
+    g.save();g.globalAlpha=a;g.shadowColor='rgba(37,99,235,.6)';g.shadowBlur=40;g.fillStyle='#000';rr(cx0,cy0,cw,ch,26);g.fill();g.shadowBlur=0;
+    g.save();rr(cx0,cy0,cw,ch,26);g.clip();
+    const im=IMG.macro,s=ch/im.height*zoom;const ox=cx0+cw/2-(.62*im.width)*s,oy=cy0+ch/2-(.5*im.height)*s;
+    g.drawImage(im,ox,oy,im.width*s,im.height*s);
+    // loupe on engraving
+    const tx=ox+.78*im.width*s,ty=oy+.63*im.height*s;
+    const lu=eout(clamp((t-7.9)/.6)),R2=lu*88,lx=cx0+cw/2+60,ly=cy0+ch/2+150;
+    if(R2>1){g.beginPath();g.arc(lx,ly,R2,0,6.283);g.save();g.clip();
+      const z=2.6;g.drawImage(im,lx-(tx-ox)/s*s*z/ zoom*0+0,0,0,0);g.restore()}
+    g.restore();
+    // proper loupe draw (outside card clip so ring glows)
+    if(R2>1){g.save();g.beginPath();g.arc(lx,ly,R2,0,6.283);g.clip();
+      const z=3.2*s;g.drawImage(im,lx-(.78*im.width)*z,ly-(.63*im.height)*z,im.width*z,im.height*z);g.restore();
+      g.strokeStyle='#8ab4ff';g.lineWidth=3.5;g.shadowColor='#2563eb';g.shadowBlur=22;g.beginPath();g.arc(lx,ly,R2,0,6.283);g.stroke();g.shadowBlur=0}
+    g.restore();
+  }
+  kinetic(t,7.1,9.9,'LOOK CLOSER.',140,96,'#fff','ENGRAVED EXZMOTO DETAIL · POLISHED EDGES');
+
+  /* S3: price 10.2-12.2 */
+  if(t>10.1&&t<12.3){
+    const a=clamp((t-10.1)/.45)*(1-clamp((t-11.8)/.45));
+    g.save();g.globalAlpha=a;g.textAlign='center';
+    const k=eback(clamp((t-10.1)/.6));
+    g.translate(W/2,430);g.scale(k,k);
+    g.fillStyle='rgba(37,99,235,.95)';rr(-84,-168,168,30,15);g.fill();g.fillStyle='#fff';g.font='700 15px BarlowC';g.textBaseline='middle';g.fillText(SP('BLACK FRIDAY'),0,-152);
+    g.shadowColor='rgba(37,99,235,.95)';g.shadowBlur=36;g.fillStyle='#fff';g.font='210px Bebas';g.textBaseline='alphabetic';g.fillText(counter(t,10.3,0,0,255,'$'),0,40);g.shadowBlur=0;
+    g.fillStyle='#8591ad';g.font='700 28px BarlowC';const was='WAS $355';g.fillText(was,0,86);
+    const wm=g.measureText(was).width;g.strokeStyle='#ff5a5a';g.lineWidth=3;g.beginPath();g.moveTo(-wm/2-4,76);g.lineTo(wm/2+4,76);g.stroke();
+    g.fillStyle='#bcd0ff';g.font='700 17px BarlowC';g.fillText(SP('EXZMOTO OEM ULTRA BEE FRONT BRAKE KIT'),0,132);
+    g.fillStyle='#8aa0d6';g.font='700 15px BarlowC';g.fillText(SP('FOR LBX / E RIDE'),0,158);
+    g.restore();
+  }
+  kinetic(t,10.15,11.9,'GET THE KIT.',140,92,BLUE2,'LIVE ON EXZMOTO.US');
+  vortex(t,12.0,13.6);
+
+  /* end card */
+  if(t>13.5){
+    const a=eout(clamp((t-13.5)/.5));
+    g.save();g.globalAlpha=a;g.textAlign='center';g.fillStyle='#bcd0ff';g.font='700 17px BarlowC';
+    g.fillText(SP('STOP HARDER. RIDE LONGER.'),W/2,500);
+    const by=640+(1-a)*30,pulse=1+.025*Math.sin((t-13.5)*7);g.translate(W/2,by);g.scale(pulse,pulse);g.translate(-W/2,-by);
+    g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=30;const gr=g.createLinearGradient(W/2-150,0,W/2+150,0);gr.addColorStop(0,'#2563eb');gr.addColorStop(1,'#3b82f6');
+    g.fillStyle=gr;rr(W/2-150,by-30,300,60,30);g.fill();g.shadowBlur=0;g.fillStyle='#fff';g.font='700 26px DMS';g.textBaseline='middle';g.fillText('exzmoto.us',W/2,by+1);
+    g.restore();
+  }
+  // intro tag
+  if(t<3){const a=clamp((t-1.3)/.4)*(1-clamp((t-2.6)/.35));g.save();g.globalAlpha=a;g.fillStyle='#60a5fa';g.font='700 15px BarlowC';g.textAlign='center';g.fillText(SP('PRECISION MACHINED BRAKE PARTS'),W/2,760);g.restore()}
+  // vignette
+  g.save();const v=g.createRadialGradient(W/2,H/2,300,W/2,H/2,700);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(0,0,0,.55)');g.fillStyle=v;g.fillRect(0,0,W,H);g.restore();
+}
+(async()=>{
+  await Promise.all([document.fonts.load('150px Bebas'),document.fonts.load('700 20px BarlowC'),document.fonts.load('700 20px DMS')]);
+  [IMG.silver,IMG.black,IMG.macro]=await Promise.all([load('assets/exz_built.png'),load('assets/exz_built_black.png'),load('assets/macro_guard_chrome.jpg')]);
+  build();ready=true;render(0);window.__ready=true;
+})();
+</script></body></html>

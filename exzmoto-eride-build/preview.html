@@ -9,6 +9,8 @@ import {EffectComposer} from './lib/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from './lib/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from './lib/addons/postprocessing/UnrealBloomPass.js';
 import {OutputPass} from './lib/addons/postprocessing/OutputPass.js';
+import {ShaderPass} from './lib/addons/postprocessing/ShaderPass.js';
+import {NanScrub} from './bike.js';
 import {RectAreaLightUniformsLib} from './lib/addons/lights/RectAreaLightUniformsLib.js';
 const q=new URLSearchParams(location.search);const W=+(q.get('w')||1600),H=+(q.get('h')||1000),DPR=1;
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
@@ -49,6 +51,7 @@ S.add(new THREE.HemisphereLight(0x8899cc,0x101014,.15));
 const pool=new THREE.Mesh(new THREE.CircleGeometry(150,64),new THREE.MeshBasicMaterial({color:0x2a3f7a,transparent:true,opacity:.04,depthWrite:false}));pool.position.set(25,15,G0+.05);S.add(pool);
 
 const bike=await buildBike();bike.traverse(o=>{if(o.isMesh)o.receiveShadow=true});S.add(bike);
+const hide=(q.get('hide')||'').split(',').filter(Boolean);bike.traverse(o=>{if(hide.some(h=>o.name&&o.name.startsWith(h)))o.visible=false;});
 
 
 const cp=(q.get('cam')||'-260,180,60').split(',').map(Number),tp=(q.get('tg')||'25,15,18').split(',').map(Number);
@@ -56,7 +59,7 @@ const cam=new THREE.PerspectiveCamera(+(q.get('fov')||30),W/H,.5,3000);cam.up.se
 // mirror the studio when shooting the right side so there is always a lit wall + neon behind the bike
 if(cp[0]>25){S.traverse(o=>{if(o!==S&&o.parent===S&&o.name!=='bike'){o.position.x=50-o.position.x;if(o.isRectAreaLight||o.isSpotLight){}}});
   rimB.lookAt(25,15,G0+40);rimB2.lookAt(25,15,G0+40);fill.lookAt(25,15,G0+40);back.lookAt(0,0,G0+300);back.lookAt(50,0,G0+300);}
-const comp=new EffectComposer(R);comp.setSize(W,H);comp.addPass(new RenderPass(S,cam));
-comp.addPass(new UnrealBloomPass(new THREE.Vector2(W,H),.14,.35,1.15));comp.addPass(new OutputPass());
+const comp=new EffectComposer(R);comp.setSize(W,H);comp.addPass(new RenderPass(S,cam));comp.addPass(new ShaderPass(NanScrub));
+if(!q.get('nobloom'))comp.addPass(new UnrealBloomPass(new THREE.Vector2(W,H),.14,.35,1.15));comp.addPass(new OutputPass());
 comp.render();document.title='done';
 </script></body></html>

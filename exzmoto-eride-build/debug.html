@@ -8,6 +8,7 @@ const S=new THREE.Scene();S.background=new THREE.Color(0x30343c);
 S.environment=new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(),.04).texture;
 S.add(new THREE.HemisphereLight(0xffffff,0x444444,1.2));const dl=new THREE.DirectionalLight(0xffffff,2);dl.position.set(80,60,120);S.add(dl);
 const bike=await buildBike();S.add(bike);
+const hide=(q.get('hide')||'').split(',').filter(Boolean);bike.traverse(o=>{if(hide.some(h=>o.name&&o.name.startsWith(h)))o.visible=false;});
 const grid=new THREE.GridHelper(300,30,0x666666,0x444444);grid.rotation.x=Math.PI/2;grid.position.z=bike.userData.GROUND_Z;S.add(grid);
 const c=new THREE.Vector3(25,15,25);const zoom=+(q.get('z')||1);const cx=+(q.get('cx')??c.x),cy=+(q.get('cy')??c.y),cz=+(q.get('cz')??c.z);
 const ctr=new THREE.Vector3(cx,cy,cz);

@@ -1,0 +1,20 @@
+<!doctype html><html><body style="margin:0;background:#111">
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+<script type="module">
+import * as THREE from 'three';import {buildBike} from './bike.js';import {RoomEnvironment} from './lib/RoomEnvironment.js';
+const q=new URLSearchParams(location.search);const W=1600,H=1200;
+const R=new THREE.WebGLRenderer({antialias:true});R.setSize(W,H);document.body.appendChild(R.domElement);R.setScissorTest(true);R.toneMapping=THREE.ACESFilmicToneMapping;
+const S=new THREE.Scene();S.background=new THREE.Color(0x30343c);
+S.environment=new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(),.04).texture;
+S.add(new THREE.HemisphereLight(0xffffff,0x444444,1.2));const dl=new THREE.DirectionalLight(0xffffff,2);dl.position.set(80,60,120);S.add(dl);
+const bike=await buildBike();S.add(bike);
+const grid=new THREE.GridHelper(300,30,0x666666,0x444444);grid.rotation.x=Math.PI/2;grid.position.z=bike.userData.GROUND_Z;S.add(grid);
+const c=new THREE.Vector3(25,15,25);const zoom=+(q.get('z')||1);const cx=+(q.get('cx')??c.x),cy=+(q.get('cy')??c.y),cz=+(q.get('cz')??c.z);
+const ctr=new THREE.Vector3(cx,cy,cz);
+const views=[['side',new THREE.Vector3(-1,0,0)],['front',new THREE.Vector3(0,1,0)],['top',new THREE.Vector3(0,0,1)],['34',new THREE.Vector3(-1,1.1,.6)]];
+views.forEach(([n,d],i)=>{const m=95/zoom,a=(W/2)/(H/2);
+ const cam=n==='34'?new THREE.PerspectiveCamera(30/zoom,a,1,2000):new THREE.OrthographicCamera(-m*a,m*a,m,-m,-1000,1000);
+ cam.up.set(0,n==='top'?1:0,n==='top'?0:1);cam.position.copy(ctr).addScaledVector(d.normalize(),n==='34'?340:200);cam.lookAt(ctr);
+ const x=(i%2)*W/2,y=(1-Math.floor(i/2))*H/2;R.setViewport(x,y,W/2,H/2);R.setScissor(x,y,W/2,H/2);R.render(S,cam);});
+document.title='done';
+</script></body></html>

@@ -1,0 +1,162 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Bebas;src:url(fonts/bebas.ttf)}
+@font-face{font-family:BarlowC;font-weight:700;src:url(fonts/barlowc700.ttf)}
+@font-face{font-family:DMS;font-weight:700;src:url(fonts/dmsans.ttf)}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:540px;height:960px;overflow:hidden;background:#000}
+#gl{position:absolute;inset:0;width:540px;height:960px}
+#ov{position:absolute;inset:0;width:540px;height:960px;pointer-events:none}
+</style></head><body>
+<canvas id="gl"></canvas><canvas id="ov" width="1080" height="1920"></canvas>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {buildBike,FRONT_AXLE,REAR_AXLE,GROUND_Z,fork} from './bike.js';
+import {RoomEnvironment} from './lib/RoomEnvironment.js';
+import {EffectComposer} from './lib/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from './lib/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from './lib/addons/postprocessing/UnrealBloomPass.js';
+import {BokehPass} from './lib/addons/postprocessing/BokehPass.js';
+import {OutputPass} from './lib/addons/postprocessing/OutputPass.js';
+import {RectAreaLightUniformsLib} from './lib/addons/lights/RectAreaLightUniformsLib.js';
+
+const W=540,H=960,DPR=2;
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const eio=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const ess=x=>x*x*(3-2*x);
+const eout=x=>1-Math.pow(1-x,3);
+
+const R=new THREE.WebGLRenderer({canvas:document.getElementById('gl'),antialias:true,preserveDrawingBuffer:true});
+R.setPixelRatio(DPR);R.setSize(W,H,false);R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=.82;
+R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
+RectAreaLightUniformsLib.init();
+const S=new THREE.Scene();S.background=new THREE.Color(0x07080c);S.fog=new THREE.Fog(0x07080c,700,1500);
+const pm=new THREE.PMREMGenerator(R);const env=pm.fromScene(new RoomEnvironment(),.04).texture;S.environment=env;S.environmentIntensity=.22;
+
+/* ---------------- studio ---------------- */
+const G0=GROUND_Z;
+const floorMat=new THREE.MeshPhysicalMaterial({color:0x15161a,metalness:.2,roughness:.3,clearcoat:.6,clearcoatRoughness:.22});
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(1400,1400),floorMat);floor.position.set(25,0,G0);floor.receiveShadow=true;S.add(floor);
+const wallMat=new THREE.MeshStandardMaterial({color:0x101216,roughness:.85,metalness:0});
+const back=new THREE.Mesh(new THREE.PlaneGeometry(1400,600),wallMat);back.rotation.y=-Math.PI/2;back.rotation.z=0;back.position.set(190,0,G0+300);
+back.lookAt(0,0,G0+300);S.add(back);
+// neon bars (emissive, bloomed)
+const neonBlue=new THREE.MeshBasicMaterial({color:new THREE.Color(0x3b82f6).multiplyScalar(5.5),toneMapped:false});
+const neonWhite=new THREE.MeshBasicMaterial({color:new THREE.Color(0xdfe9ff).multiplyScalar(2.6),toneMapped:false});
+function bar(mat,w,h,pos,rot=0){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,2.2),mat);m.position.copy(pos);m.lookAt(pos.clone().add(V(-1,0,0)));m.rotateZ(rot);S.add(m);return m;}
+// back wall: vertical blue bars + horizontal white bars
+for(const y of[-170,-95,135,215])bar(neonBlue,3.2,240,V(188,y,G0+120));
+bar(neonWhite,170,3,V(188,-130,G0+250),0);bar(neonWhite,150,3,V(188,175,G0+225),0);
+bar(neonWhite,3,200,V(188,20,G0+100));
+// overhead strips (reflect in chrome)
+for(const x of[-40,90]){const m=new THREE.Mesh(new THREE.BoxGeometry(4,260,2),neonWhite);m.position.set(x,15,G0+330);S.add(m);}
+// side columns on camera side, out of frame mostly, for rim reflections
+for(const y of[-230,260]){const m=new THREE.Mesh(new THREE.BoxGeometry(3,3,260),neonBlue);m.position.set(-160,y,G0+120);S.add(m);}
+// lights
+const key=new THREE.SpotLight(0xffffff,2.6e4,0,.5,.65,2);key.position.set(-120,60,G0+230);key.target.position.set(25,10,G0+30);key.castShadow=true;
+key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.radius=6;key.shadow.camera.near=60;key.shadow.camera.far=500;S.add(key,key.target);
+const rimB=new THREE.RectAreaLight(0x4f8bff,4,120,260);rimB.position.set(150,-60,G0+120);rimB.lookAt(25,15,G0+40);S.add(rimB);
+const rimB2=new THREE.RectAreaLight(0x4f8bff,3,120,260);rimB2.position.set(150,120,G0+120);rimB2.lookAt(25,15,G0+40);S.add(rimB2);
+const top=new THREE.RectAreaLight(0xffffff,2.6,140,240);top.position.set(25,15,G0+200);top.lookAt(25,15,G0);S.add(top);
+const fill=new THREE.RectAreaLight(0xcfd9ff,2.4,200,120);fill.position.set(-200,20,G0+60);fill.lookAt(25,15,G0+40);S.add(fill);
+S.add(new THREE.HemisphereLight(0x8899cc,0x101014,.15));
+// floor light pool (fake bounce)
+const pool=new THREE.Mesh(new THREE.CircleGeometry(150,64),new THREE.MeshBasicMaterial({color:0x2a3f7a,transparent:true,opacity:.04,depthWrite:false}));pool.position.set(25,15,G0+.05);S.add(pool);
+
+const bike=await buildBike();bike.traverse(o=>{if(o.isMesh)o.receiveShadow=true});S.add(bike);
+
+/* ---------------- camera & post ---------------- */
+const cam=new THREE.PerspectiveCamera(35,W/H,.5,2000);cam.up.set(0,0,1);
+const comp=new EffectComposer(R);comp.setPixelRatio(DPR);comp.setSize(W,H);
+comp.addPass(new RenderPass(S,cam));
+const bokeh=new BokehPass(S,cam,{focus:200,aperture:.0006,maxblur:.008});comp.addPass(bokeh);
+const bloom=new UnrealBloomPass(new THREE.Vector2(W*DPR,H*DPR),.4,.5,1.0);comp.addPass(bloom);
+comp.addPass(new OutputPass());
+
+/* ---------------- shots ---------------- */
+const FB=FRONT_AXLE.clone().add(V(-17,0,0));           // front brake (left side)
+const TC=fork(0,0,10);                                  // top clamp
+const CT=V(11.2,-6,40);                                 // EBMX controller
+const RA=REAR_AXLE.clone().add(V(-9,0,0));              // rear axle (left)
+const PV=V(12,1.5,11.2);                                // swing-arm pivot
+const SH=V(25,-12,38);                                  // shock
+const CENTER=V(25,15,G0+38);
+// shot(name,t0,t1,target,dirFrom,dirTo,distFrom,distTo,fov,aperture,lookDrift)
+const SH_=(n,t0,t1,tg,d0,d1,r0,r1,fov,ap,drift=V(0,0,0))=>[t0,t1,tg.clone().add(d0.clone().normalize().multiplyScalar(r0)),tg.clone().add(d1.clone().normalize().multiplyScalar(r1)),tg.clone(),tg.clone().add(drift),fov,ap,n];
+const shots=[
+ SH_('hero',0.0,3.2, V(25,16,G0+40), V(-1,.75,.12), V(-1,.45,.2), 760,660, 30,.0002),
+ SH_('brake',3.2,6.3, FB.clone().add(V(0,0,3)), V(-1,.75,.25), V(-1,-.55,.12), 95,80, 32,.0014, V(0,-3,0)),
+ SH_('clamp',6.3,8.9, TC.clone().add(V(0,0,-3)), V(-1,.9,.75), V(-1,.2,.35), 105,90, 32,.0012, V(0,0,-6)),
+ SH_('ebmx',8.9,12.0, CT, V(-1,.8,.25), V(-1,-.6,.3), 78,66, 30,.0016, V(0,-3,0)),
+ SH_('ti',12.0,14.7, RA.clone().add(V(0,0,1)), V(-1,.8,.35), V(-1,-.45,.25), 62,52, 30,.0018),
+ [14.7,17.3,V(-170,-95,G0+30), V(-170,135,G0+34), V(25,-25,G0+34), V(25,45,G0+38), 32,.0006,'track'],
+ SH_('outro',17.3,21.0, V(25,16,G0+40), V(-1,.4,.22), V(-1,.85,.1), 640,780, 30,.0002),
+];
+function camAt(t){
+  let s=shots.find(s=>t>=s[0]&&t<s[1])||shots[shots.length-1];
+  const u=clamp((t-s[0])/(s[1]-s[0]));const e=s[8]==='hero'||s[8]==='outro'?ess(u):eio(u)*.7+u*.3;
+  const p=s[2].clone().lerp(s[3],e),l=s[4].clone().lerp(s[5],e);
+  return {p,l,fov:s[6],ap:s[7],name:s[8],u,t0:s[0],t1:s[1]};
+}
+
+/* ---------------- overlay text ---------------- */
+const ov=document.getElementById('ov').getContext('2d');ov.scale(DPR,DPR);
+const SP=s=>s.split('').join(String.fromCharCode(8202));
+function rr(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function chip(t,t0,t1,title,sub){
+  if(t<t0||t>t1)return;const a=clamp((t-t0)/.35)*clamp((t1-t)/.3);const g=ov;
+  g.save();g.globalAlpha=a;g.translate(0,(1-eout(clamp((t-t0)/.45)))*18);
+  g.font='700 18px BarlowC';const tw=g.measureText(SP(title)).width;g.font='700 12px BarlowC';const sw=g.measureText(SP(sub)).width;
+  const w=Math.max(tw,sw)+44,x=W/2-w/2,y=742;
+  g.fillStyle='rgba(8,10,18,.72)';g.strokeStyle='rgba(96,165,250,.85)';g.lineWidth=1.2;rr(g,x,y,w,52,14);g.fill();g.stroke();
+  g.fillStyle='#60a5fa';g.beginPath();g.arc(x+17,y+18,4,0,6.283);g.fill();
+  g.fillStyle='#fff';g.font='700 18px BarlowC';g.textBaseline='middle';g.textAlign='left';g.fillText(SP(title),x+30,y+18);
+  g.fillStyle='#9db4e8';g.font='700 12px BarlowC';g.fillText(SP(sub),x+30,y+37);g.restore();
+}
+function overlay(t){
+  const g=ov;g.clearRect(0,0,W,H);
+  // TikTok-style caption (persistent, like the reference)
+  if(t<19.2){g.save();g.font='700 25px DMS';g.textAlign='center';g.textBaseline='middle';
+    g.shadowColor='rgba(0,0,0,.85)';g.shadowBlur=6;g.fillStyle='#fff';g.fillText('Ultra Bee brakes on an E Ride???',W/2,178);g.restore();}
+  chip(t,3.5,6.1,'ULTRA BEE FRONT BRAKE','EXZMOTO BRACKET + ROTOR GUARD');
+  chip(t,6.6,8.7,'BILLET TRIPLE CLAMPS','TITANIUM PINCH BOLTS');
+  chip(t,9.2,11.8,'EBMX X-9000 V3','CONTROLLER SWAP');
+  chip(t,12.3,14.5,'TITANIUM HARDWARE','AXLES · PIVOT · ROTOR BOLTS');
+  // end card
+  if(t>18.4){
+    const a=eout(clamp((t-18.4)/.6));g.save();g.globalAlpha=a;g.textAlign='center';g.textBaseline='middle';
+    const y0=720+(1-a)*24;
+    // logo mark: blue disc + bolt
+    g.fillStyle='#2563eb';g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=22;g.beginPath();g.arc(W/2,y0-78,24,0,6.283);g.fill();g.shadowBlur=0;
+    g.fillStyle='#fff';g.font='30px Bebas';g.fillText('EXZ',W/2,y0-76);
+    g.shadowColor='rgba(0,0,0,.8)';g.shadowBlur=10;g.fillStyle='#fff';g.font='58px Bebas';
+    g.fillText('CUSTOM PARTS',W/2,y0-22);g.fillText('FOR YOUR E RIDE',W/2,y0+30);g.shadowBlur=0;
+    g.font='700 12px BarlowC';const pill=SP('ULTRA BEE BRAKES · EBMX V3 · TITANIUM');const pw=g.measureText(pill).width+34;
+    g.fillStyle='#2563eb';rr(g,W/2-pw/2,y0+64,pw,26,13);g.fill();g.fillStyle='#fff';g.fillText(pill,W/2,y0+78);
+    g.font='700 17px DMS';g.fillStyle='#e6ecff';g.fillText('exzmoto.us',W/2,y0+116);g.restore();
+  }
+  // vignette + film grain-free letterbox fades at cuts
+}
+
+function render(t){
+  const c=camAt(t);
+  cam.position.copy(c.p);cam.lookAt(c.l);cam.fov=c.fov;cam.updateProjectionMatrix();
+  const dist=c.p.distanceTo(c.l);
+  bokeh.uniforms.focus.value=dist;bokeh.uniforms.aperture.value=c.ap;bokeh.uniforms.maxblur.value=c.name==='hero'||c.name==='outro'?.004:.012;
+  // gentle neon flicker-free pulse
+  bloom.strength=.4+.05*Math.sin(t*2.4);
+  comp.render();
+  // dip-to-black at cuts
+  overlay(t);
+  const cutFade=Math.min(...shots.map(s=>Math.min(Math.abs(t-s[0]),Math.abs(t-s[1]))));
+  const k=t<.01?1:clamp(1-cutFade/.12)*.85;
+  if(k>0){ov.save();ov.globalCompositeOperation='source-over';ov.fillStyle=`rgba(0,0,0,${k})`;ov.fillRect(0,0,W,H);ov.restore();}
+  if(t<.5){ov.fillStyle=`rgba(0,0,0,${1-t/.5})`;ov.fillRect(0,0,W,H);}
+}
+window.render=render;
+await document.fonts.load('58px Bebas');await document.fonts.load('700 18px BarlowC');await document.fonts.load('700 25px DMS');
+render(0);window.__ready=true;
+</script></body></html>

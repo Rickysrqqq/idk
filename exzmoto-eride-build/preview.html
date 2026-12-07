@@ -1,0 +1,62 @@
+<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0}body{background:#000}canvas{display:block}</style></head><body>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+<script type="module">
+// Still renders of the assembled bike for approval: preview.html?cam=x,y,z&tg=x,y,z&fov=30
+import * as THREE from 'three';
+import {buildBike,FRONT_AXLE,REAR_AXLE,GROUND_Z,fork} from './bike.js';
+import {RoomEnvironment} from './lib/RoomEnvironment.js';
+import {EffectComposer} from './lib/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from './lib/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from './lib/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from './lib/addons/postprocessing/OutputPass.js';
+import {RectAreaLightUniformsLib} from './lib/addons/lights/RectAreaLightUniformsLib.js';
+const q=new URLSearchParams(location.search);const W=+(q.get('w')||1600),H=+(q.get('h')||1000),DPR=1;
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const R=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});document.body.appendChild(R.domElement);
+R.setPixelRatio(DPR);R.setSize(W,H);R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=+(q.get('exp')||.95);
+R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
+RectAreaLightUniformsLib.init();
+const S=new THREE.Scene();S.background=new THREE.Color(0x07080c);S.fog=new THREE.Fog(0x07080c,700,1500);
+const pm=new THREE.PMREMGenerator(R);const env=pm.fromScene(new RoomEnvironment(),.04).texture;S.environment=env;S.environmentIntensity=.55;
+/* ---------------- studio ---------------- */
+const G0=GROUND_Z;
+const floorMat=new THREE.MeshPhysicalMaterial({color:0x07080b,metalness:0,roughness:.7,specularIntensity:.35,envMapIntensity:.15,clearcoat:.35,clearcoatRoughness:.5});
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),floorMat);floor.position.set(25,0,G0);floor.receiveShadow=true;S.add(floor);
+const wallMat=new THREE.MeshStandardMaterial({color:0x101216,roughness:.85,metalness:0});
+const back=new THREE.Mesh(new THREE.PlaneGeometry(4000,1200),wallMat);back.rotation.y=-Math.PI/2;back.rotation.z=0;back.position.set(190,0,G0+300);
+back.lookAt(0,0,G0+300);S.add(back);
+// neon bars (emissive, bloomed)
+const neonBlue=new THREE.MeshBasicMaterial({color:new THREE.Color(0x3b82f6).multiplyScalar(5.5),toneMapped:false});
+const neonWhite=new THREE.MeshBasicMaterial({color:new THREE.Color(0xdfe9ff).multiplyScalar(2.6),toneMapped:false});
+function bar(mat,w,h,pos,rot=0){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,2.2),mat);m.position.copy(pos);m.lookAt(pos.clone().add(V(-1,0,0)));m.rotateZ(rot);S.add(m);return m;}
+// back wall: vertical blue bars + horizontal white bars
+for(const y of[-170,-95,135,215])bar(neonBlue,3.2,240,V(188,y,G0+120));
+bar(neonWhite,170,3,V(188,-130,G0+250),0);bar(neonWhite,150,3,V(188,175,G0+225),0);
+bar(neonWhite,3,200,V(188,20,G0+100));
+// overhead strips (reflect in chrome)
+for(const x of[-40,90]){const m=new THREE.Mesh(new THREE.BoxGeometry(4,260,2),neonWhite);m.position.set(x,15,G0+330);S.add(m);}
+// side columns on camera side, out of frame mostly, for rim reflections
+for(const y of[-230,260]){const m=new THREE.Mesh(new THREE.BoxGeometry(3,3,260),neonBlue);m.position.set(-160,y,G0+120);S.add(m);}
+// lights
+const key=new THREE.SpotLight(0xfff4e8,1.5e4,0,.5,.65,2);key.position.set(-120,60,G0+230);key.target.position.set(25,10,G0+30);key.castShadow=true;
+key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.radius=6;key.shadow.camera.near=60;key.shadow.camera.far=500;S.add(key,key.target);
+const rimB=new THREE.RectAreaLight(0x4f8bff,4,120,260);rimB.position.set(150,-60,G0+120);rimB.lookAt(25,15,G0+40);S.add(rimB);
+const rimB2=new THREE.RectAreaLight(0x4f8bff,3,120,260);rimB2.position.set(150,120,G0+120);rimB2.lookAt(25,15,G0+40);S.add(rimB2);
+const top=new THREE.RectAreaLight(0xffffff,3.2,140,240);top.position.set(25,15,G0+200);top.lookAt(25,15,G0);S.add(top);
+const fill=new THREE.RectAreaLight(0xcfd9ff,1.6,200,120);fill.position.set(-200,20,G0+60);fill.lookAt(25,15,G0+40);S.add(fill);
+S.add(new THREE.HemisphereLight(0x8899cc,0x101014,.15));
+// floor light pool (fake bounce)
+const pool=new THREE.Mesh(new THREE.CircleGeometry(150,64),new THREE.MeshBasicMaterial({color:0x2a3f7a,transparent:true,opacity:.04,depthWrite:false}));pool.position.set(25,15,G0+.05);S.add(pool);
+
+const bike=await buildBike();bike.traverse(o=>{if(o.isMesh)o.receiveShadow=true});S.add(bike);
+
+
+const cp=(q.get('cam')||'-260,180,60').split(',').map(Number),tp=(q.get('tg')||'25,15,18').split(',').map(Number);
+const cam=new THREE.PerspectiveCamera(+(q.get('fov')||30),W/H,.5,3000);cam.up.set(0,0,1);cam.position.set(cp[0],cp[1],cp[2]+G0+25);cam.lookAt(tp[0],tp[1],tp[2]);
+// mirror the studio when shooting the right side so there is always a lit wall + neon behind the bike
+if(cp[0]>25){S.traverse(o=>{if(o!==S&&o.parent===S&&o.name!=='bike'){o.position.x=50-o.position.x;if(o.isRectAreaLight||o.isSpotLight){}}});
+  rimB.lookAt(25,15,G0+40);rimB2.lookAt(25,15,G0+40);fill.lookAt(25,15,G0+40);back.lookAt(0,0,G0+300);back.lookAt(50,0,G0+300);}
+const comp=new EffectComposer(R);comp.setSize(W,H);comp.addPass(new RenderPass(S,cam));
+comp.addPass(new UnrealBloomPass(new THREE.Vector2(W,H),.25,.45,1.0));comp.addPass(new OutputPass());
+comp.render();document.title='done';
+</script></body></html>

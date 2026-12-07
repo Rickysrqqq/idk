@@ -13,14 +13,14 @@ import {RectAreaLightUniformsLib} from './lib/addons/lights/RectAreaLightUniform
 const q=new URLSearchParams(location.search);const W=+(q.get('w')||1600),H=+(q.get('h')||1000),DPR=1;
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const R=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});document.body.appendChild(R.domElement);
-R.setPixelRatio(DPR);R.setSize(W,H);R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=+(q.get('exp')||.95);
+R.setPixelRatio(DPR);R.setSize(W,H);R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=+(q.get('exp')||.85);
 R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
 RectAreaLightUniformsLib.init();
 const S=new THREE.Scene();S.background=new THREE.Color(0x07080c);S.fog=new THREE.Fog(0x07080c,700,1500);
 const pm=new THREE.PMREMGenerator(R);const env=pm.fromScene(new RoomEnvironment(),.04).texture;S.environment=env;S.environmentIntensity=.55;
 /* ---------------- studio ---------------- */
 const G0=GROUND_Z;
-const floorMat=new THREE.MeshPhysicalMaterial({color:0x07080b,metalness:0,roughness:.7,specularIntensity:.35,envMapIntensity:.15,clearcoat:.35,clearcoatRoughness:.5});
+const floorMat=new THREE.MeshLambertMaterial({color:0x16181e});
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),floorMat);floor.position.set(25,0,G0);floor.receiveShadow=true;S.add(floor);
 const wallMat=new THREE.MeshStandardMaterial({color:0x101216,roughness:.85,metalness:0});
 const back=new THREE.Mesh(new THREE.PlaneGeometry(4000,1200),wallMat);back.rotation.y=-Math.PI/2;back.rotation.z=0;back.position.set(190,0,G0+300);
@@ -38,7 +38,7 @@ for(const x of[-40,90]){const m=new THREE.Mesh(new THREE.BoxGeometry(4,260,2),ne
 // side columns on camera side, out of frame mostly, for rim reflections
 for(const y of[-230,260]){const m=new THREE.Mesh(new THREE.BoxGeometry(3,3,260),neonBlue);m.position.set(-160,y,G0+120);S.add(m);}
 // lights
-const key=new THREE.SpotLight(0xfff4e8,1.5e4,0,.5,.65,2);key.position.set(-120,60,G0+230);key.target.position.set(25,10,G0+30);key.castShadow=true;
+const key=new THREE.SpotLight(0xfff4e8,8e3,0,.5,.65,2);key.position.set(-120,60,G0+230);key.target.position.set(25,10,G0+30);key.castShadow=true;
 key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.radius=6;key.shadow.camera.near=60;key.shadow.camera.far=500;S.add(key,key.target);
 const rimB=new THREE.RectAreaLight(0x4f8bff,4,120,260);rimB.position.set(150,-60,G0+120);rimB.lookAt(25,15,G0+40);S.add(rimB);
 const rimB2=new THREE.RectAreaLight(0x4f8bff,3,120,260);rimB2.position.set(150,120,G0+120);rimB2.lookAt(25,15,G0+40);S.add(rimB2);
@@ -57,6 +57,6 @@ const cam=new THREE.PerspectiveCamera(+(q.get('fov')||30),W/H,.5,3000);cam.up.se
 if(cp[0]>25){S.traverse(o=>{if(o!==S&&o.parent===S&&o.name!=='bike'){o.position.x=50-o.position.x;if(o.isRectAreaLight||o.isSpotLight){}}});
   rimB.lookAt(25,15,G0+40);rimB2.lookAt(25,15,G0+40);fill.lookAt(25,15,G0+40);back.lookAt(0,0,G0+300);back.lookAt(50,0,G0+300);}
 const comp=new EffectComposer(R);comp.setSize(W,H);comp.addPass(new RenderPass(S,cam));
-comp.addPass(new UnrealBloomPass(new THREE.Vector2(W,H),.25,.45,1.0));comp.addPass(new OutputPass());
+comp.addPass(new UnrealBloomPass(new THREE.Vector2(W,H),.14,.35,1.15));comp.addPass(new OutputPass());
 comp.render();document.title='done';
 </script></body></html>

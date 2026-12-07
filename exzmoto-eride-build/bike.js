@@ -27,7 +27,7 @@ const A=V(0,-0.422,0.907).normalize();          // steering axis, up (24.9° rak
 const F=V(0,0.907,0.422).normalize();           // fork-plane forward
 const L=V(1,0,0);                               // lateral (right)
 const fork=(l,f,u)=>HEAD_C.clone().addScaledVector(L,l).addScaledVector(F,f).addScaledVector(A,u);
-const R_REAR=28.9,R_FRONT=30.5;
+const R_REAR=28.9,R_FRONT=27.6;   // 17" supermoto wheels both ends: 140/70-17-ish rear, 110/70-17 front
 export const REAR_AXLE=V(25,-49,4.05);
 const GROUND=REAR_AXLE.z-R_REAR;
 const U_AXLE=(GROUND+R_FRONT-HEAD_C.z-7.5*F.z)/A.z; // fork-u of front axle (axle 7.5 ahead of leg axis)
@@ -39,23 +39,23 @@ export function materials(){
   // colours taken from the real bike photos: metal-flake blue frame, gold fork tubes, black lowers/wheels/seat,
   // polished-silver bars + pegs + foot brake, black EBMX controller, titanium hardware
   const M={};
-  M.frame=new THREE.MeshPhysicalMaterial({color:0x1433a8,metalness:.7,roughness:.3,clearcoat:1,clearcoatRoughness:.03});
+  M.frame=new THREE.MeshPhysicalMaterial({color:0x0f2690,metalness:.6,roughness:.34,clearcoat:1,clearcoatRoughness:.05});
   M.black=new THREE.MeshPhysicalMaterial({color:0x111216,metalness:.35,roughness:.42,clearcoat:.5,clearcoatRoughness:.2});
   M.anoBlack=new THREE.MeshPhysicalMaterial({color:0x0d0e12,metalness:.8,roughness:.36});
   M.blue=M.frame;
   M.chrome=new THREE.MeshStandardMaterial({color:0xe8ebf0,metalness:1,roughness:.08});
   M.gold=new THREE.MeshPhysicalMaterial({color:0xc9962f,metalness:1,roughness:.16,clearcoat:.6});
   M.steel=new THREE.MeshStandardMaterial({color:0xc3c8d0,metalness:1,roughness:.2});
-  M.alu=new THREE.MeshStandardMaterial({color:0xbfc3c9,metalness:1,roughness:.32});
+  M.alu=new THREE.MeshStandardMaterial({color:0xa9adb4,metalness:1,roughness:.34});
   M.rotor=new THREE.MeshStandardMaterial({color:0x8d9198,metalness:1,roughness:.38});
   M.rubber=new THREE.MeshStandardMaterial({color:0x121214,metalness:0,roughness:.78});
   M.rim=new THREE.MeshPhysicalMaterial({color:0x0e0f12,metalness:.6,roughness:.35,clearcoat:.4});
   M.seat=new THREE.MeshPhysicalMaterial({color:0x0b0b0d,metalness:0,roughness:.8,sheen:.25,sheenColor:new THREE.Color(0x555a66)});
-  M.plastic=new THREE.MeshPhysicalMaterial({color:0x101115,metalness:0,roughness:.5,clearcoat:.3});
+  M.plastic=new THREE.MeshPhysicalMaterial({color:0x0b0c0f,metalness:0,roughness:.62,envMapIntensity:.5});
   M.ti=new THREE.MeshPhysicalMaterial({color:0xa4a9b8,metalness:1,roughness:.2,iridescence:.45,iridescenceIOR:1.6,iridescenceThicknessRange:[300,420]});
   M.bronze=M.anoBlack;
   M.caliper=new THREE.MeshPhysicalMaterial({color:0x121316,metalness:.7,roughness:.33,clearcoat:.5});
-  M.ctrlBody=new THREE.MeshPhysicalMaterial({color:0x16181d,metalness:.75,roughness:.4});
+  M.ctrlBody=new THREE.MeshPhysicalMaterial({color:0x131419,metalness:.6,roughness:.48});
   M.bracket=new THREE.MeshPhysicalMaterial({color:0x2448e0,metalness:.95,roughness:.22,clearcoat:.3}); // anodised blue (like the bike)
   M.screen=new THREE.MeshStandardMaterial({color:0x05070d,emissive:0xdfe8ff,emissiveIntensity:1.2,roughness:.2});
   return M;
@@ -108,14 +108,7 @@ function ultraBeeCaliper(M){
   const bridge=new THREE.Mesh(new THREE.BoxGeometry(5.6,1.4,w*.8),M.caliper);bridge.position.set(0,h/2-.2,0);g.add(bridge);
   // banjo + bleed nipple
   const banjo=new THREE.Mesh(new THREE.CylinderGeometry(.9,.9,1.6,16),M.chrome);banjo.position.set(-2.9,h/2+.9,3.4);g.add(banjo);
-  const hose=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(-2.9,h/2+1.7,3.4),V(-3.2,h/2+6,3),V(-4,h/2+14,-1)]),16,.55,8),M.rubber);g.add(hose);
   const nip=new THREE.Mesh(new THREE.CylinderGeometry(.35,.5,1.6,12),M.chrome);nip.position.set(-2.9,h/2+.8,-3.6);g.add(nip);
-  // logo
-  const c=document.createElement('canvas');c.width=256;c.height=64;const x=c.getContext('2d');
-  x.fillStyle='rgba(0,0,0,0)';x.fillRect(0,0,256,64);x.fillStyle='#e9ecf2';x.font='italic bold 46px Arial';x.textBaseline='middle';x.fillText('SurRon',20,34);
-  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
-  const lg=new THREE.Mesh(new THREE.PlaneGeometry(7,1.75),new THREE.MeshStandardMaterial({map:t,transparent:true,metalness:.6,roughness:.4}));
-  lg.rotation.y=-Math.PI/2;lg.position.set(-2.82-.35,0,0);g.add(lg);
   return g;
 }
 
@@ -160,168 +153,266 @@ function coilover(M,a,b){ // shock between two eyes a (swing-arm rocker) and b (
 
 
 // ---- user-supplied CAD (EXZMOTO parts), real millimetres -> kit scale ----
-const KIT=0.093;                       // real mm -> kit units (rear wheel R28.9 kit ~ 310 mm real)
+const KIT=0.093;                       // real mm -> kit units (rear tyre R28.9 kit ~ 310 mm real)
 // bracket_v8 print coordinates (mm): C = axle hole, A/B = caliper bolts, D = anti-rotation slot, small holes = fin bolts
 const BR={C:[49.45,-27.68],A:[-56.41,52.19],B:[13.76,44.35],D:[10,-30],T:11.8,fin:[[-17.14,-56.83],[2.17,-54.12],[21.48,-51.4]]};
 const FIN={holes:[[-71.52,-20.81],[-59.78,-5.25],[-48.01,10.41]],T:5};
 
-function numberPlate(M){
-  const g=new THREE.Group();
-  const sh=new THREE.Shape();const w=8.2,h=10.5,r=2.4;
-  sh.moveTo(-w+r,-h);sh.lineTo(w-r,-h);sh.quadraticCurveTo(w,-h,w,-h+r);sh.lineTo(w*.92,h-r);sh.quadraticCurveTo(w*.9,h,w*.9-r,h);
-  sh.lineTo(-w*.9+r,h);sh.quadraticCurveTo(-w*.9,h,-w*.92,h-r);sh.lineTo(-w,-h+r);sh.quadraticCurveTo(-w,-h,-w+r,-h);
-  const plate=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:.6,bevelEnabled:true,bevelThickness:.2,bevelSize:.2,bevelSegments:2}),M.plastic);g.add(plate);
-  const c=document.createElement('canvas');c.width=256;c.height=320;const x=c.getContext('2d');
-  x.fillStyle='#1d3bd1';x.font='bold italic 250px Arial';x.textAlign='center';x.textBaseline='middle';x.fillText('1',128,180);
-  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
-  const num=new THREE.Mesh(new THREE.PlaneGeometry(9,11.2),new THREE.MeshStandardMaterial({map:t,transparent:true,roughness:.4}));num.position.set(0,-2.6,.85);g.add(num);
-  // twin LED headlight pod on top
-  const pod=new THREE.Mesh(new THREE.BoxGeometry(9,3.4,2.6),M.anoBlack);pod.position.set(0,h+.4,1);g.add(pod);
-  for(const sx of[-2.2,2.2]){const l=new THREE.Mesh(new THREE.CylinderGeometry(1.35,1.35,.4,24).rotateX(Math.PI/2),M.screen);l.position.set(sx,h+.4,2.35);g.add(l);}
-  g.traverse(o=>{if(o.isMesh)o.castShadow=true});return g;
+// split a (non-indexed) geometry into two by a per-triangle test on its centroid
+function splitGeo(g,test){
+  const p=g.attributes.position.array,n=g.attributes.normal.array;const A=[[],[]],B=[[],[]];
+  for(let i=0;i<p.length;i+=9){const cx=(p[i]+p[i+3]+p[i+6])/3,cy=(p[i+1]+p[i+4]+p[i+7])/3,cz=(p[i+2]+p[i+5]+p[i+8])/3;
+    const T=test(cx,cy,cz)?A:B;for(let k=0;k<9;k++){T[0].push(p[i+k]);T[1].push(n[i+k]);}}
+  const mk=([pp,nn])=>{const q=new THREE.BufferGeometry();q.setAttribute('position',new THREE.Float32BufferAttribute(pp,3));q.setAttribute('normal',new THREE.Float32BufferAttribute(nn,3));return q;};
+  return [mk(A),mk(B)];
 }
-function barClamp(M){ // stem / bar-clamp block, axis X = bar
+// mesh helper: cylinder between two points
+function rod(a,b,r,mat,seg=12){const d=b.clone().sub(a);const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,d.length(),seg),mat);
+  m.position.copy(a).add(b).multiplyScalar(.5);m.quaternion.setFromUnitVectors(V(0,1,0),d.normalize());m.castShadow=true;return m;}
+
+// 17" spoked supermoto wheel built to scale. Axis = world X. hubL/hubR: hub flange x positions relative to centre.
+function wheel(M,{R,rimR=20.1,tyreW,hubL,hubR}){
   const g=new THREE.Group();
-  const base=new THREE.Mesh(new THREE.BoxGeometry(9,4.6,3.2),M.alu);base.position.z=-1.6;g.add(base);
-  for(const sx of[-2.6,2.6]){const cp=new THREE.Mesh(new THREE.CylinderGeometry(2.1,2.1,2.6,24,1,false,0,Math.PI).rotateZ(Math.PI/2).rotateX(Math.PI/2),M.alu);cp.position.x=sx;g.add(cp);}
-  g.traverse(o=>{if(o.isMesh)o.castShadow=true});return g;
+  // tyre: street profile, rounded crown
+  const h=R-rimR,pts=[];
+  for(let i=0;i<=48;i++){const ph=-2.75+5.5*i/48;pts.push(new THREE.Vector2(rimR+h*.5+h*.5*Math.cos(ph)*1.0,(tyreW/2)*Math.sin(ph)*(Math.abs(ph)>1.57?1:1)));}
+  const tg=new THREE.LatheGeometry(pts,120);tg.rotateZ(-Math.PI/2);
+  const tyre=new THREE.Mesh(tg,M.rubber);tyre.castShadow=tyre.receiveShadow=true;g.add(tyre);
+  // tread grooves (street pattern: swept grooves each side of the crown)
+  const gm=new THREE.MeshStandardMaterial({color:0x030304,roughness:1});const N=40;
+  const gr=new THREE.InstancedMesh(new THREE.BoxGeometry(.35,.12,2.6),gm,N*2);const d=new THREE.Object3D();
+  for(let i=0;i<N*2;i++){const s=i%2?1:-1,a=(Math.floor(i/2)+(s>0?.5:0))/N*Math.PI*2;const x=s*tyreW*.2;
+    const rr=Math.sqrt(Math.max(0,1-(x/(tyreW/2))**2));const r=rimR+h*.5+h*.5*rr+.02;
+    d.position.set(x,Math.cos(a)*r,Math.sin(a)*r);d.rotation.set(-a,0,0);d.rotateY(s*.5);d.updateMatrix();gr.setMatrixAt(i,d.matrix);}
+  g.add(gr);
+  // rim (black, polished lip)
+  const rw=tyreW*.62,rp=[[rimR-.1,-rw/2-.25],[rimR+.55,-rw/2-.2],[rimR+.6,-rw/2],[rimR,-rw/2+.2],[rimR-.4,-rw/4],[rimR-.4,rw/4],[rimR,rw/2-.2],[rimR+.6,rw/2],[rimR+.55,rw/2+.2],[rimR-.1,rw/2+.25],[rimR-1.5,rw/2-.3],[rimR-1.8,0],[rimR-1.5,-rw/2+.3],[rimR-.1,-rw/2-.25]].map(([r,x])=>new THREE.Vector2(r,x));
+  const rg=new THREE.LatheGeometry(rp,120);rg.rotateZ(-Math.PI/2);const rim=new THREE.Mesh(rg,M.rim);rim.castShadow=true;g.add(rim);
+  // hub
+  const hubLen=hubR-hubL,hc=(hubR+hubL)/2;
+  const hub=new THREE.Mesh(new THREE.CylinderGeometry(2.1,2.1,hubLen,32).rotateZ(Math.PI/2),M.anoBlack);hub.position.x=hc;g.add(hub);
+  for(const fx of[hubL+.35,hubR-.35]){const f=new THREE.Mesh(new THREE.CylinderGeometry(4.2,4.2,.6,40).rotateZ(Math.PI/2),M.anoBlack);f.position.x=fx;g.add(f);}
+  // 36 spokes, 3-cross style
+  const sp=new THREE.InstancedMesh(new THREE.CylinderGeometry(.16,.16,1,6),M.anoBlack,36);
+  const ni=new THREE.InstancedMesh(new THREE.CylinderGeometry(.28,.28,.8,8),M.alu,36);
+  for(let i=0;i<36;i++){const side=i%2?1:-1,a=i/36*Math.PI*2,trail=(Math.floor(i/2)%2?1:-1)*.55;
+    const p0=V(side>0?hubR-.35:hubL+.35,Math.cos(a)*3.9,Math.sin(a)*3.9),p1=V(side*.35,Math.cos(a+trail)*(rimR-1.7),Math.sin(a+trail)*(rimR-1.7));
+    const dd=p1.clone().sub(p0);d.position.copy(p0).add(p1).multiplyScalar(.5);d.quaternion.setFromUnitVectors(V(0,1,0),dd.clone().normalize());d.scale.set(1,dd.length(),1);d.updateMatrix();sp.setMatrixAt(i,d.matrix);
+    d.position.copy(p1).addScaledVector(dd.normalize(),-.4);d.scale.set(1,1,1);d.updateMatrix();ni.setMatrixAt(i,d.matrix);}
+  sp.castShadow=true;g.add(sp,ni);
+  return g;
+}
+
+function frontPlate(M){
+  // moulded MX number plate: curved, tapered, with recessed number field + twin LED headlight pod on top
+  const g=new THREE.Group();const W=8.6,Hb=-11,Ht=9.5;
+  const sh=new THREE.Shape();
+  sh.moveTo(-W*.72,Hb);sh.quadraticCurveTo(0,Hb-1.6,W*.72,Hb);sh.quadraticCurveTo(W*.95,Hb+.3,W,Hb+3);sh.lineTo(W*.86,Ht-3);
+  sh.quadraticCurveTo(W*.8,Ht,W*.5,Ht+.3);sh.lineTo(-W*.5,Ht+.3);sh.quadraticCurveTo(-W*.8,Ht,-W*.86,Ht-3);sh.lineTo(-W,Hb+3);sh.quadraticCurveTo(-W*.95,Hb+.3,-W*.72,Hb);
+  const bend=(geo,Rb)=>{const p=geo.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i);p.setZ(i,p.getZ(i)-x*x/(2*Rb));}geo.computeVertexNormals();return geo;};
+  const plate=new THREE.Mesh(bend(new THREE.ExtrudeGeometry(sh,{depth:.5,bevelEnabled:true,bevelThickness:.25,bevelSize:.3,bevelSegments:3,curveSegments:24}),16),M.plastic);plate.castShadow=true;g.add(plate);
+  // raised rim around the number field
+  const f=new THREE.Shape();const fw=W*.7;f.moveTo(-fw,Hb+2);f.lineTo(fw,Hb+2);f.lineTo(fw*.92,Ht-5.3);f.lineTo(-fw*.92,Ht-5.3);f.lineTo(-fw,Hb+2);
+  const hole=new THREE.Path();const hw=fw-.6;hole.moveTo(-hw,Hb+2.6);hole.lineTo(hw,Hb+2.6);hole.lineTo(hw*.92,Ht-5.9);hole.lineTo(-hw*.92,Ht-5.9);hole.lineTo(-hw,Hb+2.6);f.holes.push(hole);
+  const rimM=new THREE.Mesh(bend(new THREE.ExtrudeGeometry(f,{depth:.3,bevelEnabled:false}),16),M.plastic);rimM.position.z=.75;g.add(rimM);
+  // number decal
+  const c=document.createElement('canvas');c.width=512;c.height=640;const x=c.getContext('2d');
+  x.fillStyle='#0d0f14';x.fillRect(0,0,512,640);
+  x.font='italic 900 520px Arial Black, Arial';x.textAlign='center';x.textBaseline='middle';x.lineWidth=26;x.strokeStyle='#eef2ff';x.strokeText('1',262,350);x.fillStyle='#1d43d8';x.fillText('1',262,350);
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;
+  const dg=bend(new THREE.PlaneGeometry(2*hw*.95,(Ht-5.9)-(Hb+2.6),24,1),16);
+  const dec=new THREE.Mesh(dg,new THREE.MeshPhysicalMaterial({map:t,roughness:.35,clearcoat:1,clearcoatRoughness:.1}));dec.position.set(0,(Ht-5.9+Hb+2.6)/2,.8);g.add(dec);
+  // LED headlight pod: black housing, two round reflectors with lenses
+  const pod=new THREE.Mesh(new THREE.BoxGeometry(10.4,3.8,2.2,1,1,1),M.anoBlack);pod.position.set(0,Ht-2.6,1.1);pod.castShadow=true;g.add(pod);
+  for(const sx of[-2.55,2.55]){
+    const bez=new THREE.Mesh(new THREE.CylinderGeometry(1.75,1.75,.5,36).rotateX(Math.PI/2),M.alu);bez.position.set(sx,Ht-2.6,2.3);g.add(bez);
+    const refl=new THREE.Mesh(new THREE.CylinderGeometry(1.45,1.2,.4,36).rotateX(Math.PI/2),M.chrome);refl.position.set(sx,Ht-2.6,2.45);g.add(refl);
+    const led=new THREE.Mesh(new THREE.CylinderGeometry(.55,.55,.3,24).rotateX(Math.PI/2),M.screen);led.position.set(sx,Ht-2.6,2.65);g.add(led);
+    const lens=new THREE.Mesh(new THREE.SphereGeometry(1.5,32,12,0,Math.PI*2,0,.45).rotateX(Math.PI/2),new THREE.MeshPhysicalMaterial({color:0xffffff,transmission:.9,roughness:.05,thickness:.2,transparent:true,opacity:.35}));lens.position.set(sx,Ht-2.6,1.4);g.add(lens);}
+  return g;
+}
+
+function realShock(M,a,b){ // coil-over: body + reservoir at the top eye, black spring, red preload collar
+  const g=new THREE.Group();const d=b.clone().sub(a);const L=d.length();const B=new THREE.Group();
+  const eye=(z)=>{const e=new THREE.Mesh(new THREE.CylinderGeometry(1.05,1.05,2.6,24).rotateZ(Math.PI/2),M.alu);e.position.z=z;const bush=new THREE.Mesh(new THREE.CylinderGeometry(.5,.5,2.9,16).rotateZ(Math.PI/2),M.ti);bush.position.z=z;B.add(e,bush);};
+  eye(0);eye(L);
+  const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.42,.42,L*.5,16).rotateX(Math.PI/2),M.chrome);shaft.position.z=L*.3;B.add(shaft);
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(1.35,1.35,L*.52,32).rotateX(Math.PI/2),M.anoBlack);body.position.z=L*.66;B.add(body);
+  const bump=new THREE.Mesh(new THREE.CylinderGeometry(1.6,1.6,.5,32).rotateX(Math.PI/2),M.alu);bump.position.z=L*.4;B.add(bump);
+  const red=new THREE.MeshPhysicalMaterial({color:0xc0141e,metalness:.85,roughness:.3});
+  const coll=new THREE.Mesh(new THREE.CylinderGeometry(2.25,2.25,.8,32).rotateX(Math.PI/2),red);coll.position.z=L*.8;B.add(coll);
+  const seat=new THREE.Mesh(new THREE.CylinderGeometry(2.25,2.25,.5,32).rotateX(Math.PI/2),M.alu);seat.position.z=L*.17;B.add(seat);
+  const pts=[];const z0=L*.19,z1=L*.78,turns=7.5;for(let i=0;i<=300;i++){const t=i/300,an=t*Math.PI*2*turns;pts.push(V(Math.cos(an)*1.85,Math.sin(an)*1.85,z0+t*(z1-z0)));}
+  B.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),600,.36,10),M.black));
+  const res=new THREE.Mesh(new THREE.CylinderGeometry(.95,.95,L*.36,24).rotateX(Math.PI/2),M.anoBlack);res.position.set(0,2.6,L*.74);B.add(res);
+  const rc=new THREE.Mesh(new THREE.CylinderGeometry(1,1,.5,24).rotateX(Math.PI/2),red);rc.position.set(0,2.6,L*.56);B.add(rc);
+  B.traverse(o=>{if(o.isMesh)o.castShadow=true});
+  g.add(B);g.position.copy(a);g.quaternion.setFromUnitVectors(V(0,0,1),d.normalize());return g;
+}
+
+function chainLoop(M,c1,r1,c2,r2,x){ // roller chain around two sprockets (centres in Y,Z) at plane x
+  const g=new THREE.Group();const P1=new THREE.Vector2(c1.y,c1.z),P2=new THREE.Vector2(c2.y,c2.z);
+  const D=P2.clone().sub(P1);const dist=D.length();const u=D.clone().normalize();const nrm=new THREE.Vector2(-u.y,u.x);
+  const al=Math.asin((r2-r1)/dist);
+  // tangent points (external tangents)
+  const rot=(v,a)=>new THREE.Vector2(v.x*Math.cos(a)-v.y*Math.sin(a),v.x*Math.sin(a)+v.y*Math.cos(a));
+  const nA=rot(nrm,al),nB=rot(nrm.clone().negate(),-al);
+  const path=[];const arc=(C,r,a0,a1,n)=>{for(let i=0;i<=n;i++){const a=a0+(a1-a0)*i/n;path.push(new THREE.Vector2(C.x+Math.cos(a)*r,C.y+Math.sin(a)*r));}};
+  const ang=v=>Math.atan2(v.y,v.x);
+  let a1s=ang(nA),a1e=ang(nB);while(a1e<a1s)a1e+=Math.PI*2;            // small sprocket wraps the back side
+  let a2s=ang(nB),a2e=ang(nA);while(a2e<a2s)a2e+=Math.PI*2;
+  arc(P1,r1,a1s,a1e,24);arc(P2,r2,a2s,a2e,60);path.push(path[0].clone());
+  // resample at link pitch
+  let total=0;const seg=[];for(let i=1;i<path.length;i++){const l=path[i].distanceTo(path[i-1]);seg.push(l);total+=l;}
+  const pitch=.62,N=Math.floor(total/pitch);const plates=new THREE.InstancedMesh(new THREE.BoxGeometry(.7,.62,.28),M.anoBlack,N);
+  const rollers=new THREE.InstancedMesh(new THREE.CylinderGeometry(.2,.2,.75,8).rotateZ(Math.PI/2),M.steel,N);const o=new THREE.Object3D();
+  let si=0,acc=0;for(let k=0;k<N;k++){const s=k*total/N;while(si<seg.length-1&&acc+seg[si]<s){acc+=seg[si];si++;}
+    const t=(s-acc)/seg[si];const p=path[si].clone().lerp(path[si+1],t);const dir=path[si+1].clone().sub(path[si]).normalize();
+    o.position.set(x,p.x,p.y);o.rotation.set(Math.atan2(dir.y,dir.x),0,0);o.updateMatrix();plates.setMatrixAt(k,o.matrix);rollers.setMatrixAt(k,o.matrix);}
+  plates.castShadow=true;g.add(plates,rollers);return g;
 }
 
 export async function buildBike(base='split/',mountBase='mount/'){
   const M=materials();
   const G=new THREE.Group();G.name='bike';
   const names=['Eride_RAW_Model','Seat','battery_holder','motor','top_clamp','bottom_clamp','tube_a','tube_b','cap_a','cap_b','fork_lowers',
-    'fw_half_a','fw_half_b','rw_half_a','rw_half_b','axle_a','axle_b','bar','grip_a','grip_b','Brake_Rotor','sprock','peg_b'];
+    'bar','grip_a','grip_b','sprock','peg_a','peg_b'];
   const geo={};await Promise.all(names.map(async n=>geo[n]=await loadSTL(base+n+'.stl')));
   const [gBr,gFin,gCtrl,gFb]=await Promise.all([mountBase+'bracket_v8.stl',mountBase+'fin_v8.stl',mountBase+'contrloer_stls/obj_1_contrloer.stl',mountBase+'footbrake_stls/obj_1_footbrake%20(3).stl'].map(loadSTL));
   const add=(g,mat,opts,name)=>{const m=new THREE.Mesh(typeof g==='string'?geo[g]:g,mat);m.name=name||g;m.castShadow=m.receiveShadow=true;place(m,opts);G.add(m);return m;};
   const parts={};const tiList=[];
   const bolt=(p,d,r=1.1,h=1)=>{const b=tiBolt(M,r,h);orient(b,p,d);b.name='ti_bolt';b.traverse(o=>{if(o.isMesh)o.castShadow=true});G.add(b);tiList.push(b);return b;};
 
-  // frame (already in riding pose)
-  parts.frame=add('Eride_RAW_Model',M.frame,{});
+  // ---- frame (riding pose). The swing-arm's moulded hugger is black plastic like the real bike ----
+  const [gHug,gFrame]=splitGeo(geo.Eride_RAW_Model,(x,y,z)=>z>25.2&&y<-9.6&&y>-23.5&&x>17&&x<33);
+  parts.frame=add(gFrame,M.frame,{},'frame');parts.hugger=add(gHug,M.plastic,{},'hugger');
 
-  // ---- front end ----
+  // ---- fork: kit crowns/stanchions/lowers, black anodised crowns, gold stanchions, black lowers ----
   const Fw=F,Aw=A,Lw=L;
-  parts.topClamp=add('top_clamp',M.alu,{pivot:[210.1,152.1,0],ex:Fw.clone().negate(),ey:Lw.clone().negate(),ez:Aw,at:fork(0,0,7.0)});
-  parts.botClamp=add('bottom_clamp',M.alu,{pivot:[193.3,165.1,0],ex:Fw,ey:Lw,ez:Aw,at:fork(0,0,-11.4)});
+  parts.topClamp=add('top_clamp',M.anoBlack,{pivot:[210.1,152.1,0],ex:Fw.clone().negate(),ey:Lw.clone().negate(),ez:Aw,at:fork(0,0,7.0)});
+  parts.botClamp=add('bottom_clamp',M.anoBlack,{pivot:[193.3,165.1,0],ex:Fw,ey:Lw,ez:Aw,at:fork(0,0,-11.4)});
   parts.tubeA=add('tube_a',M.gold,{pivot:[191.35,89.95,0],ex:Fw,ey:Lw,ez:Aw,at:fork(10,0,-38)});
   parts.tubeB=add('tube_b',M.gold,{pivot:[191.15,101.5,0],ex:Fw,ey:Lw,ez:Aw,at:fork(-10,0,-38)});
-  parts.capA=add('cap_a',M.anoBlack,{pivot:[147.3,110,0],ex:Fw,ey:Lw,ez:Aw,at:fork(10,0,17)});
-  parts.capB=add('cap_b',M.anoBlack,{pivot:[136.15,110,0],ex:Fw,ey:Lw,ez:Aw,at:fork(-10,0,17)});
+  parts.capA=add('cap_a',M.anoBlack,{pivot:[147.3,110,0],ex:Fw,ey:Lw,ez:Aw.clone().multiplyScalar(.45),at:fork(10,0,17)});
+  parts.capB=add('cap_b',M.anoBlack,{pivot:[136.15,110,0],ex:Fw,ey:Lw,ez:Aw.clone().multiplyScalar(.45),at:fork(-10,0,17)});
   parts.lowers=add('fork_lowers',M.black,{pivot:[191,131,0],ex:Fw,ey:Lw,ez:Aw,at:fork(0,0,U_AXLE-3.5)});
+  for(const l of[-10,10]){ // dust seals + top-out ring where the stanchion enters the lower
+    const seal=new THREE.Mesh(new THREE.CylinderGeometry(3.25,3.6,1.2,32),M.black);seal.quaternion.setFromUnitVectors(V(0,1,0),Aw);seal.position.copy(fork(l,0,U_AXLE-3.5+44.6));seal.castShadow=true;G.add(seal);}
+  // ---- wheels: 17" both ends ----
+  const fWheel=wheel(M,{R:R_FRONT,rimR:20.1,tyreW:9.2,hubL:-4.6,hubR:4.6});fWheel.position.copy(FRONT_AXLE);fWheel.name='front_wheel';G.add(fWheel);
+  const RX=21.2;                                                  // rear rotor plane (LEFT side, like the real bike)
+  const rWheel=wheel(M,{R:R_REAR,rimR:20.1,tyreW:11,hubL:RX+.2-25,hubR:30.4-25});rWheel.position.copy(REAR_AXLE);rWheel.name='rear_wheel';G.add(rWheel);
+  // axles (titanium) with nuts
+  G.add(rod(FRONT_AXLE.clone().add(V(-13.6,0,0)),FRONT_AXLE.clone().add(V(13.6,0,0)),.75,M.ti));
+  G.add(rod(REAR_AXLE.clone().add(V(-9.6,0,0)),REAR_AXLE.clone().add(V(9.6,0,0)),.75,M.ti));
 
-  // ---- wheels (hubs narrowed so the rotor + caliper have real clearance) ----
-  const wheelHalf=(n,c,center,side,k)=>add(n,M.rim,{pivot:[c[0],c[1],0],ex:V(0,1,0),ey:V(0,0,side),ez:V(side*k,0,0),at:center});
-  wheelHalf('fw_half_a',[83,96.55],FRONT_AXLE,1,.72);wheelHalf('fw_half_b',[147.65,151.8],FRONT_AXLE,-1,.72);
-  wheelHalf('rw_half_a',[85.8,160.2],REAR_AXLE,1,.6);wheelHalf('rw_half_b',[145.05,87.3],REAR_AXLE,-1,.6);
-  // street tyres like the real bike (smooth crown + tread grooves)
-  for(const [c,r] of[[FRONT_AXLE,R_FRONT],[REAR_AXLE,R_REAR]]){
-    const t=new THREE.Mesh(new THREE.TorusGeometry(r-2.6,2.85,28,128),M.rubber);t.scale.set(1,1,1.02);t.rotation.y=Math.PI/2;t.position.copy(c);t.castShadow=t.receiveShadow=true;G.add(t);
-    const gm=new THREE.MeshStandardMaterial({color:0x050506,roughness:.95});
-    const gr=new THREE.InstancedMesh(new THREE.BoxGeometry(.22,2.2,.25),gm,72);const d=new THREE.Object3D();
-    for(let i=0;i<72;i++){const a=i/72*Math.PI*2,sd=i%2?1:-1;d.position.set(c.x+sd*1.15,c.y+Math.cos(a)*(r-.2),c.z+Math.sin(a)*(r-.2));d.rotation.set(a,0,sd*.55);d.updateMatrix();gr.setMatrixAt(i,d.matrix);}
-    G.add(gr);
-  }
-  add('axle_a',M.ti,{pivot:[190.5,186.3,10.85],ex:V(0,1,0),ey:V(0,0,1),ez:V(1,0,0),at:FRONT_AXLE},'ti_axle_front');
-  add('axle_b',M.ti,{pivot:[178.7,187.4,12.5],ex:V(0,1,0),ey:V(0,0,1),ez:V(1,0,0),at:REAR_AXLE},'ti_axle_rear');
-  // chain side (left): sprocket on hub
-  add('sprock',M.anoBlack,{pivot:[12.5,12.45,.5],ex:V(0,1,0),ey:V(0,0,-1),ez:V(-1,0,0),at:REAR_AXLE.clone().add(V(-4.3,0,0))});
+  // ---- drive (RIGHT side): rear sprocket, chain to the motor sprocket ----
+  const CX=31.1;
+  add('sprock',M.anoBlack,{pivot:[12.5,12.45,.5],ex:V(0,1,0),ey:V(0,0,-1),ez:V(-.6,0,0),at:V(CX,REAR_AXLE.y,REAR_AXLE.z)},'rear_sprocket');
+  const MS=V(CX,10.3,10.0);                                             // motor output shaft
+  {G.add(rod(V(27.5,10.3,10),MS,.7,M.steel));const fs=new THREE.Mesh(new THREE.CylinderGeometry(2.8,2.8,.6,24).rotateZ(Math.PI/2),M.anoBlack);fs.position.copy(MS);G.add(fs);
+   G.add(chainLoop(M,MS,2.9,REAR_AXLE,12.2,CX));}
 
-  // ---- REAR BRAKE (right side): Ultra Bee caliper on the EXZMOTO bracket_v8 + fin_v8 ----
-  const RX=28.8;                                                  // rotor plane
-  const RR=10.6/13.65;                                            // kit rotor scaled to ~228 mm real
-  const rr=add('Brake_Rotor',M.rotor,{pivot:[13.65,13.65,.5],ex:V(0,RR,0),ey:V(0,0,RR),ez:V(.4,0,0),at:V(RX,REAR_AXLE.y,REAR_AXLE.z)},'rear_rotor');
-  parts.rearRotor=rr;
-  const SA_PIVOT=V(25,1.5,11.2);
+  // ---- REAR BRAKE (LEFT side): Ultra Bee caliper on the EXZMOTO bracket_v8 + fin_v8 ----
+  const RR=10.6/13.65;
+  const rotorG=await loadSTL(base+'Brake_Rotor.stl');
+  parts.rearRotor=add(rotorG,M.rotor,{pivot:[13.65,13.65,.5],ex:V(0,RR,0),ey:V(0,0,-RR),ez:V(-.4,0,0),at:V(RX,REAR_AXLE.y,REAR_AXLE.z)},'rear_rotor');
+  const SA_PIVOT=V(25,-.8,16.5);
   const dW=SA_PIVOT.clone().sub(REAR_AXLE);dW.x=0;dW.normalize();     // along the swing-arm (forward)
   const nW=V(1,0,0).cross(dW).normalize();                            // perpendicular, up
   const C=BR.C;const sl=[BR.D[0]-C[0],BR.D[1]-C[1]];const sn=Math.hypot(...sl);const sH=[sl[0]/sn,sl[1]/sn];
-  const pH=[sH[1],-sH[0]];                                           // print perpendicular (towards A/B)
+  const pH=[sH[1],-sH[0]];
   const exB=dW.clone().multiplyScalar(sH[0]).addScaledVector(nW,pH[0]).multiplyScalar(KIT);
   const eyB=dW.clone().multiplyScalar(sH[1]).addScaledVector(nW,pH[1]).multiplyScalar(KIT);
-  const ezB=V(-KIT,0,0);                                             // print +Z = inboard
-  const BR_OUT=32.05;                                                // outboard face sits on swing-arm inner face
-  const brMat=new THREE.Matrix4().makeBasis(exB,eyB,ezB);
-  brMat.setPosition(V(BR_OUT,REAR_AXLE.y,REAR_AXLE.z).sub(V(C[0],C[1],0).applyMatrix4(new THREE.Matrix4().makeBasis(exB,eyB,ezB))));
-  const brW=(p,z=0)=>V(p[0],p[1],z).applyMatrix4(brMat);           // bracket print -> world
+  const ezB=V(-KIT,0,0);                                             // print +Z faces outboard (left)
+  const CAL_HW=2.2,BR_IN=RX-CAL_HW;                                  // bracket inboard face = caliper outboard face
+  const basis=new THREE.Matrix4().makeBasis(exB,eyB,ezB);
+  const brMat=basis.clone();brMat.setPosition(V(BR_IN,REAR_AXLE.y,REAR_AXLE.z).sub(V(C[0],C[1],0).applyMatrix4(basis)));
+  const brW=(p,z=0)=>V(p[0],p[1],z).applyMatrix4(brMat);
   const bracket=new THREE.Mesh(gBr,M.bracket);bracket.name='exz_bracket';bracket.castShadow=bracket.receiveShadow=true;bracket.matrixAutoUpdate=false;bracket.matrix.copy(brMat);G.add(bracket);parts.bracket=bracket;
-  // fin: its 3 holes on the bracket's 3 small holes (rotate -45° about the hole pattern), stacked on the inboard face
   {const gm=FIN.holes.reduce((a,h)=>[a[0]+h[0]/3,a[1]+h[1]/3],[0,0]),bm=BR.fin.reduce((a,h)=>[a[0]+h[0]/3,a[1]+h[1]/3],[0,0]);
-   const m=new THREE.Matrix4().makeTranslation(bm[0],bm[1],BR.T).multiply(new THREE.Matrix4().makeRotationZ(-Math.PI/4)).multiply(new THREE.Matrix4().makeTranslation(-gm[0],-gm[1],0));
+   const m=new THREE.Matrix4().makeTranslation(bm[0],bm[1],-FIN.T).multiply(new THREE.Matrix4().makeRotationZ(-Math.PI/4)).multiply(new THREE.Matrix4().makeTranslation(-gm[0],-gm[1],0));
    const fin=new THREE.Mesh(gFin,M.bracket);fin.name='exz_fin';fin.castShadow=fin.receiveShadow=true;fin.matrixAutoUpdate=false;fin.matrix.copy(brMat.clone().multiply(m));G.add(fin);parts.fin=fin;
-   for(const h of BR.fin)bolt(brW(h,0),V(1,0,0),.42,.35);}
-  // caliper: bolted on A/B, straddling the rotor
+   for(const h of BR.fin)bolt(brW(h,BR.T),V(-1,0,0),.42,.35);}
+  let calTop;
   {const pa=brW(BR.A),pb=brW(BR.B);const mid=pa.clone().add(pb).multiplyScalar(.5);
    const ax=REAR_AXLE.clone();ax.x=RX;const radial=mid.clone();radial.x=RX;radial.sub(ax);const rad=radial.length();radial.normalize();
    const tan=V(1,0,0).cross(radial).normalize();
    const cal=ultraBeeCaliper(M);cal.name='ultrabee_caliper';
    const holder=new THREE.Group();holder.add(cal);cal.scale.set(.62,.82,.8);
-   // local X -> world -X so the logo + banjo face outboard
-   holder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1,0,0),radial,tan.clone().negate()));
+   holder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),radial,tan));  // banjo side faces outboard (left)
    holder.position.copy(ax).addScaledVector(radial,Math.max(rad,9.6));
    cal.traverse(o=>{if(o.isMesh)o.castShadow=true});G.add(holder);parts.caliper=holder;
-   bolt(pa,V(1,0,0),.62,.5);bolt(pb,V(1,0,0),.62,.5);
-   // anti-rotation stop on the swing-arm, sitting in slot D
-   const stop=new THREE.Mesh(new THREE.CylinderGeometry(.55,.55,1.6,16).rotateZ(Math.PI/2),M.anoBlack);stop.position.copy(brW(BR.D,BR.T/2));stop.position.x=BR_OUT+.2;G.add(stop);}
-  for(let i=0;i<5;i++){const a=i/5*Math.PI*2;bolt(V(RX+.2,REAR_AXLE.y+Math.cos(a)*3.6,REAR_AXLE.z+Math.sin(a)*3.6),V(1,0,0),.42,.35);} // rotor bolts
+   calTop=holder.position.clone().addScaledVector(radial,2.4).add(V(-1.6,0,0));
+   bolt(brW(BR.A,BR.T),V(-1,0,0),.62,.5);bolt(brW(BR.B,BR.T),V(-1,0,0),.62,.5);
+   const stop=new THREE.Mesh(new THREE.CylinderGeometry(.55,.55,1.6,16).rotateZ(Math.PI/2),M.anoBlack);stop.position.copy(brW(BR.D,BR.T/2));G.add(stop);}
+  for(let i=0;i<5;i++){const a=i/5*Math.PI*2;bolt(V(RX-.2,REAR_AXLE.y+Math.cos(a)*3.6,REAR_AXLE.z+Math.sin(a)*3.6),V(-1,0,0),.42,.35);}
 
-  // ---- front brake (stock, left side) ----
-  const FX=FRONT_AXLE.x-5.6;
-  add('Brake_Rotor',M.rotor,{pivot:[13.65,13.65,.5],ex:V(0,RR,0),ey:V(0,0,-RR),ez:V(-.4,0,0),at:V(FX,FRONT_AXLE.y,FRONT_AXLE.z)},'front_rotor');
-  {const radial=Aw.clone();const tan=V(1,0,0).cross(radial).normalize();
-   const cal=ultraBeeCaliper(M);cal.scale.set(.6,.78,.7);const h=new THREE.Group();h.add(cal);
-   h.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),radial,tan));h.position.copy(FRONT_AXLE).setX(FX).addScaledVector(radial,9.4);
-   cal.traverse(o=>{if(o.isMesh)o.castShadow=true});G.add(h);parts.frontCaliper=h;}
-  for(let i=0;i<5;i++){const a=i/5*Math.PI*2;bolt(V(FX-.2,FRONT_AXLE.y+Math.cos(a)*3.6,FRONT_AXLE.z+Math.sin(a)*3.6),V(-1,0,0),.42,.35);}
+  // ---- cockpit: tall silver risers on the top crown, silver bar ABOVE the fork, grips, levers ----
+  const BAR=fork(0,-2.2,25.6);
+  for(const l of[-3.4,3.4]){const r=rod(fork(l,-1.4,17),fork(l,-2.2,24.2),1.25,M.alu,24);G.add(r);
+    const cap=new THREE.Mesh(new THREE.BoxGeometry(2.6,4.2,1.6),M.alu);cap.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),Fw,Aw));cap.position.copy(BAR.clone().add(V(l,0,0)).addScaledVector(Aw,1.9));cap.castShadow=true;G.add(cap);
+    bolt(BAR.clone().add(V(l,0,0)).addScaledVector(Aw,2.7).addScaledVector(Fw,1.3),Aw,.4,.35);bolt(BAR.clone().add(V(l,0,0)).addScaledVector(Aw,2.7).addScaledVector(Fw,-1.3),Aw,.4,.35);}
+  parts.bar=add('bar',M.alu,{pivot:[155.5,92.5,40],ex:Fw,ey:Aw,ez:V(1,0,0),at:BAR});
+  add('grip_a',M.rubber,{pivot:[439.5,99.6,0],ex:V(0,1,0),ey:V(0,0,1),ez:V(1,0,0),at:BAR.clone().add(V(31.5,0,0))});
+  add('grip_b',M.rubber,{pivot:[427.1,99.7,16],ex:V(0,1,0),ey:V(0,0,1),ez:V(1,0,0),at:BAR.clone().add(V(-31.5,0,0))});
+  for(const s of[-1,1]){const lv=brakeLever(M,s);lv.position.copy(BAR.clone().add(V(s*22.5,0,0)));lv.name='lever';G.add(lv);}
+  {const np=frontPlate(M);np.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1,0,0),Aw,Fw));np.position.copy(fork(0,5.2,-3.5));np.name='number_plate';G.add(np);
+   for(const u of[-8,3])for(const l of[-10,10]){const st=new THREE.Mesh(new THREE.TorusGeometry(3.15,.32,8,24),M.rubber);st.quaternion.setFromUnitVectors(V(0,0,1),Aw);st.position.copy(fork(l,0,u));G.add(st);}}
 
-  // ---- cockpit: silver bars, clamp, grips, levers, number plate ----
-  parts.bar=add('bar',M.alu,{pivot:[155.5,92.5,40],ex:Fw,ey:Aw,ez:V(1,0,0),at:fork(0,-5.5,11.0)});
-  {const bc=barClamp(M);bc.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),Fw,Aw));bc.position.copy(fork(0,-5.5,11.0));bc.name='bar_clamp';G.add(bc);}
-  add('grip_a',M.rubber,{pivot:[439.5,99.6,0],ex:V(0,1,0),ey:V(0,0,1),ez:V(1,0,0),at:fork(31.5,-5.5,11.0)});
-  add('grip_b',M.rubber,{pivot:[427.1,99.7,16],ex:V(0,1,0),ey:V(0,0,1),ez:V(1,0,0),at:fork(-31.5,-5.5,11.0)});
-  for(const s of[-1,1]){const lv=brakeLever(M,s);lv.position.copy(fork(s*22.5,-5.5,11.0));lv.name='lever';G.add(lv);}
-  {const np=numberPlate(M);np.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1,0,0),Aw,Fw));np.position.copy(fork(0,6.2,-6));np.name='number_plate';G.add(np);}
+  // ---- body: seat behind the battery lid (lid sits in front of the seat like the real bike) ----
+  {const a=1.08;parts.seat=add('Seat',M.seat,{pivot:[9.9,22.9,18.5],ex:V(-1,0,0),ey:V(0,-Math.cos(a),Math.sin(a)),ez:V(0,Math.sin(a),Math.cos(a)),at:V(25,-23.47,66.22)});}
+  parts.cover=add('battery_holder',M.plastic,{pivot:[10.87,13.7,5.4],ex:V(1,0,0),ey:V(0,1,0),ez:V(0,0,1),at:V(25,17.6,54)});
+  // rear fender under the seat tail
+  {const sh=new THREE.Shape();const pts=[[-26,63.4],[-35,65.0],[-44,67.6],[-51,70.6],[-54.5,72.0],[-55.2,70.9],[-51.5,69.0],[-44.5,66.0],[-35.5,63.6],[-26,62.0]];
+   sh.moveTo(pts[0][0],pts[0][1]);for(const p of pts.slice(1))sh.lineTo(p[0],p[1]);
+   const fg=new THREE.ExtrudeGeometry(sh,{depth:11,bevelEnabled:true,bevelThickness:.4,bevelSize:.4,bevelSegments:3,curveSegments:8});
+   const fen=new THREE.Mesh(fg,M.plastic);fen.matrixAutoUpdate=false;fen.matrix.makeBasis(V(0,1,0),V(0,0,1),V(1,0,0)).setPosition(19.5,0,0);
+   fen.castShadow=true;fen.name='rear_fender';G.add(fen);parts.fender=fen;}
+  // motor: lateral axis, round cover on the left, inside the lower frame in front of the swing-arm pivot
+  parts.motor=add('motor',M.anoBlack,{pivot:[0,0,0],ex:V(0,1,0),ey:V(0,0,-1),ez:V(-.69,0,0),at:V(28.2,1,20)});
+  {const cov=new THREE.Mesh(new THREE.CylinderGeometry(5.4,5.4,.5,48).rotateZ(Math.PI/2),M.alu);cov.position.set(15.9,10.3,10);G.add(cov);
+   for(let i=0;i<6;i++){const a=i/6*Math.PI*2;bolt(V(15.6,10.3+Math.cos(a)*4.6,10+Math.sin(a)*4.6),V(-1,0,0),.35,.3);}}
+  // skid plate under the motor
+  {const sk=new THREE.Mesh(new THREE.BoxGeometry(17,30,.7),M.black);sk.position.set(25,13,1.9);sk.rotation.x=.04;sk.castShadow=sk.receiveShadow=true;G.add(sk);}
+  // rear shock: swing-arm tab -> frame mount under the seat
+  {const sh=realShock(M,V(25,-7.6,28.2),V(25,12.6,40.6));sh.name='shock';G.add(sh);parts.shock=sh;}
 
-  // ---- body ----
-  parts.seat=add('Seat',M.seat,{pivot:[9.9,22.9,18.5],
-    ex:V(-1,0,0), ey:V(0,-Math.cos(.661+.2),Math.sin(.661+.2)).normalize(), ez:V(0,Math.sin(.661+.2),Math.cos(.661+.2)).normalize(),
-    at:V(25,-5,60.5)});
-  parts.cover=add('battery_holder',M.plastic,{pivot:[10.87,13.7,5.4],ex:V(1,0,0),ey:V(0,1,0),ez:V(0,0,1),at:V(25,17,54)});
-  parts.motor=add('motor',M.anoBlack,{pivot:[14.5,11.5,8.9],ex:V(1,0,0),ey:V(0,1,0),ez:V(0,0,1),at:V(25,12,12)});
-  const sh=coilover(M,V(25,-19.3,34.6),V(25,-4.8,41.6));sh.name='shock';G.add(sh);
-
-  // ---- EBMX V3 controller (user STL): upright at the front of the frame, fins + X facing forward, like the real bike ----
-  {const k=.47,tilt=.2;const up=V(0,Math.sin(tilt),Math.cos(tilt)),fw=V(0,Math.cos(tilt),-Math.sin(tilt));
-   const m=add(gCtrl,M.ctrlBody,{pivot:[121.3,128,0],ex:fw.clone().multiplyScalar(k),ey:V(-k,0,0),ez:up.clone().multiplyScalar(k),at:V(25,29.9,2.2)},'ebmx_v3');parts.ctrl=m;
-   // phase leads to the motor
+  // ---- EBMX V3 controller (user STL) INSIDE the frame bay, along the front down-member, finned face out (left) ----
+  {const k=.34,th=.42;const d=V(0,Math.sin(th),Math.cos(th)),p=V(0,Math.cos(th),-Math.sin(th));
+   const at=V(25,26.6,22.6);  // bottom-front edge, just behind the down-member's inner face
+   const m=add(gCtrl,M.ctrlBody,{pivot:[127.9,110.1,0],ex:V(-k,0,0),ey:p.clone().multiplyScalar(-k),ez:d.clone().multiplyScalar(k),at},'ebmx_v3');parts.ctrl=m;
    const cols=[0x1d4ed8,0xf5c518,0x22aa55];
-   cols.forEach((cl,i)=>{const x=21+i*4;const top=V(x,31.2,1.2).addScaledVector(up,30);
-     const c=new THREE.CatmullRomCurve3([V(x,31.2,4).addScaledVector(up,2),V(x,28.5,6),V(x-.5*(i-1),24,9),V(25+(i-1)*2.5,20,12)]);
-     G.add(new THREE.Mesh(new THREE.TubeGeometry(c,20,.55,10),new THREE.MeshStandardMaterial({color:cl,roughness:.45})));});
-   // black skid plate under motor + controller, and two mounting straps to the frame (like the real install)
-   const sk=new THREE.Shape();sk.moveTo(0,0);sk.lineTo(36,0);sk.lineTo(39,3.5);sk.lineTo(-2,3.5);sk.lineTo(0,0);
-   const skid=new THREE.Mesh(new THREE.ExtrudeGeometry(sk,{depth:19,bevelEnabled:true,bevelThickness:.3,bevelSize:.3,bevelSegments:2}),M.black);
-   skid.rotation.set(Math.PI/2,Math.PI/2,0);skid.position.set(15.5,2,.6);skid.castShadow=skid.receiveShadow=true;skid.name='skid';G.add(skid);
-   for(const z of[10,30]){const st=new THREE.Mesh(new THREE.BoxGeometry(18.5,3.2,.7),M.anoBlack);st.position.copy(V(25,29.9,2.2).addScaledVector(up,z)).addScaledVector(fw,-.4);st.rotation.x=-tilt;st.castShadow=true;G.add(st);}
-   for(const z of[6,34])bolt(V(25,31.4,1.2).addScaledVector(up,z).add(V(-7,0,0)),V(-1,0,0),.55,.45),bolt(V(25,31.4,1.2).addScaledVector(up,z).add(V(7,0,0)),V(1,0,0),.55,.45);}
+   cols.forEach((cl,i)=>{const s=at.clone().addScaledVector(p,-2-i*2.4).add(V(-1.2+i*1.2,0,0));
+     const c=new THREE.CatmullRomCurve3([s,s.clone().add(V(0,-1,-2.2)),V(23+i*1.5,18,19),V(22.5+i*1.5,14,16.4)]);
+     G.add(new THREE.Mesh(new THREE.TubeGeometry(c,24,.42,10),new THREE.MeshStandardMaterial({color:cl,roughness:.5})));});}
 
-  // ---- foot controls: user foot-brake STL on the right (its own peg + pedal + master cylinder), kit peg on the left ----
-  {const m=add(gFb,M.alu,{pivot:[120.22,125.4,1.3],at:V(37.35,-1,.9)},'footbrake');parts.footbrake=m;
-   bolt(V(37.4,-4.5,9.5),V(1,0,0),.7,.5);bolt(V(37.4,3.5,9.5),V(1,0,0),.7,.5);
-   const hose=new THREE.CatmullRomCurve3([V(39.6,-11,24),V(36,-16,22),V(34,-26,16),V(33.2,-38,13),V(31.5,-44,14.5)]);
-   G.add(new THREE.Mesh(new THREE.TubeGeometry(hose,40,.38,8),M.rubber));}
-  parts.pegL=add('peg_b',M.alu,{pivot:[144.8,194,0],ex:V(-1,0,0),ey:V(0,-1,0),ez:V(0,0,1),at:V(12.7,-1,.9)},'peg_left');
-
+  // ---- foot controls ----
+  // LEFT: user foot-brake (mirrored for the left side): polished hanger + pedal, BLACK master cylinder, with a footpeg
+  {const isMC=(x,y,z)=>z>20.2;
+   const [gMC,gHang]=splitGeo(gFb,isMC);
+   const k=.65,opts={pivot:[120.22,125.4,1.3],ex:V(-k,0,0),ey:V(0,k,0),ez:V(0,0,k),at:V(12.65,-1,.9)};
+   const h=add(gHang,M.alu,opts,'footbrake');const mc=add(gMC,M.anoBlack,opts,'footbrake_mc');parts.footbrake=h;
+   bolt(V(12.6,-4.5,9.5),V(-1,0,0),.7,.5);bolt(V(12.6,3.5,9.5),V(-1,0,0),.7,.5);
+   // brake line: master cylinder -> along the swing-arm -> caliper banjo
+   const hose=new THREE.CatmullRomCurve3([V(7,-6,18.6),V(9,-10,19.5),V(15.6,-22,20.5),V(16.4,-33,15.5),V(17,-40,14.5),calTop]);
+   G.add(new THREE.Mesh(new THREE.TubeGeometry(hose,60,.36,10),M.rubber));}
+  parts.pegL=add('peg_a',M.alu,{pivot:[177.9,194,0],ex:V(.75,0,0),ey:V(0,.75,0),ez:V(0,0,.75),at:V(4.6,-1.1,.9)},'peg_left');
+  parts.pegR=add('peg_b',M.alu,{pivot:[144.8,194,0],ex:V(.75,0,0),ey:V(0,.75,0),ez:V(0,0,.75),at:V(45.4,-1.1,.9)},'peg_right');
+  {const sh=new THREE.Shape();sh.moveTo(-4.5,0);sh.lineTo(4.5,0);sh.lineTo(3.2,9.5);sh.lineTo(-2.5,10.5);sh.lineTo(-4.5,4);sh.lineTo(-4.5,0);
+   const hg=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:1.1,bevelEnabled:true,bevelThickness:.2,bevelSize:.2,bevelSegments:2}),M.alu);
+   hg.matrixAutoUpdate=false;hg.matrix.makeBasis(V(0,1,0),V(0,0,1),V(1,0,0)).setPosition(37.3,-1,.9);hg.castShadow=true;G.add(hg);
+   const arm=new THREE.Mesh(new THREE.BoxGeometry(8.2,3.6,2.4),M.alu);arm.position.set(41.6,-1.1,2.1);arm.castShadow=true;G.add(arm);
+   bolt(V(38.6,-3,7),V(1,0,0),.7,.5);bolt(V(38.6,1.5,8.5),V(1,0,0),.7,.5);}
   // ---- titanium hardware ----
-  for(const l of[-10,10])bolt(fork(l,-4.6,12),Fw.clone().negate(),.95,1);
-  for(const l of[-10,10])bolt(fork(l,-4.6,-9),Fw.clone().negate(),.95,1);
-  bolt(fork(0,0,17.1),Aw,1.5,1.1);
-  bolt(FRONT_AXLE.clone().add(V(14.6,0,0)),V(1,0,0),1.7,1.3);
-  bolt(FRONT_AXLE.clone().add(V(-14.6,0,0)),V(-1,0,0),1.7,1.3);
-  bolt(REAR_AXLE.clone().add(V(9.3,0,0)),V(1,0,0),1.7,1.3);
-  bolt(REAR_AXLE.clone().add(V(-9.3,0,0)),V(-1,0,0),1.7,1.3);
-  for(const s of[-1,1])bolt(V(25+s*12.9,1.5,11.2),V(s,0,0),1.5,1.1);
+  for(const l of[-10,10])bolt(fork(l,-4.6,15),Fw.clone().negate(),.85,.9);
+  for(const l of[-10,10])bolt(fork(l,-4.6,-9),Fw.clone().negate(),.85,.9);
+  bolt(fork(0,0,17.1),Aw,1.4,1.0);
+  bolt(FRONT_AXLE.clone().add(V(13.6,0,0)),V(1,0,0),1.5,1.1);
+  bolt(FRONT_AXLE.clone().add(V(-13.6,0,0)),V(-1,0,0),1.5,1.1);
+  bolt(REAR_AXLE.clone().add(V(9.6,0,0)),V(1,0,0),1.5,1.1);
+  bolt(REAR_AXLE.clone().add(V(-9.6,0,0)),V(-1,0,0),1.5,1.1);
+  for(const s of[-1,1])bolt(V(25+s*12.3,-.8,16.5),V(s,0,0),1.4,1.0);
   G.userData={parts,M,tiList,FRONT_AXLE,REAR_AXLE,GROUND_Z:GROUND,fork,brW};
   return G;
 }

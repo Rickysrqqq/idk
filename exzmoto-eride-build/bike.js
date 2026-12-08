@@ -259,14 +259,17 @@ function batteryLid(M){
   const groove=new THREE.MeshStandardMaterial({color:0x020203,roughness:1});
   for(const sx of[-1,1]){
     // shut line along each flank and a vent cluster at the front
-    const seam=new THREE.Mesh(new THREE.BoxGeometry(.08,.22,23),groove);seam.position.set(25+sx*8.32,59.4,17.5);seam.rotation.x=-.035;g.add(seam);
-    for(let i=0;i<4;i++){const v=new THREE.Mesh(new THREE.BoxGeometry(.1,.42,2.6),groove);v.position.set(25+sx*8.32,57.6-i*1.0,26.4-i*.45);v.rotation.x=.35;g.add(v);}
+    const seam=new THREE.Mesh(new THREE.BoxGeometry(.08,23,.22),groove);seam.position.set(25+sx*8.32,17.5,59.4);seam.rotation.x=.035;g.add(seam);
+    for(let i=0;i<4;i++){const v=new THREE.Mesh(new THREE.BoxGeometry(.1,2.6,.42),groove);v.position.set(25+sx*8.32,26.4-i*.45,57.6-i*1.0);v.rotation.x=-.35;g.add(v);}
     // two ti bolts holding the lid down
-    for(const y of[9.5,25.5]){const b=tiBolt(M,.42,.32);orient(b,V(25+sx*8.32,57.2,y),V(sx,0,0));g.add(b);}}
-  // key switch / charge port on the left flank
-  const port=new THREE.Mesh(new THREE.CylinderGeometry(1.15,1.15,.7,32).rotateZ(Math.PI/2),M.black);port.position.set(16.45,60.3,12.5);g.add(port);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(1.15,.16,10,40).rotateY(Math.PI/2),M.alu);ring.position.set(16.1,60.3,12.5);g.add(ring);
-  const cap=new THREE.Mesh(new THREE.CylinderGeometry(.55,.55,.3,24).rotateZ(Math.PI/2),M.alu);cap.position.set(16.0,60.3,12.5);g.add(cap);
+    for(const y of[3.5,21.0]){const b=tiBolt(M,.42,.32);orient(b,V(25+sx*8.32,y,55.0),V(sx,0,0));g.add(b);}}
+  // key ignition on the left flank of the cover, up high (as on the real bike), key in
+  const KY=12.5,KZ=60.3;
+  const port=new THREE.Mesh(new THREE.CylinderGeometry(1.15,1.15,.7,32).rotateZ(Math.PI/2),M.black);port.position.set(16.45,KY,KZ);g.add(port);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(1.15,.16,10,40).rotateY(Math.PI/2),M.alu);ring.position.set(16.1,KY,KZ);g.add(ring);
+  const cap=new THREE.Mesh(new THREE.CylinderGeometry(.62,.62,.3,24).rotateZ(Math.PI/2),M.alu);cap.position.set(16.0,KY,KZ);g.add(cap);
+  const blade=new THREE.Mesh(new THREE.BoxGeometry(.9,.22,1.05),M.alu);blade.position.set(15.45,KY,KZ);g.add(blade);
+  const head=new THREE.Mesh(new THREE.BoxGeometry(.5,1.0,2.1),M.black);head.position.set(14.8,KY,KZ);g.add(head);
   g.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;}});return g;
 }
 
@@ -462,10 +465,11 @@ export async function buildBike(base='split/',mountBase='mount/'){
   // rear shock: swing-arm tab -> frame mount
   {const sh=realShock(M,V(25,-7.6,28.2),V(25,12.6,40.6));sh.name='shock';G.add(sh);parts.shock=sh;}
 
-  // ---- EBMX X-9000 V3 controller (user STL, finned both sides), mounted like the real bike: leaning with the front of the frame,
+  // ---- EBMX X-9000 V3 controller (user STL, finned both sides), mounted where it sits on the real bike: in front of the frame's
+  //      front down-member, over the front half of the bash guard and under the key ignition,
   //      hung on a black triangle-cut bracket bolted to the frame, raised X fins machined silver ----
-  {const k=.52,t=.24;const d=V(0,Math.sin(t),Math.cos(t)),p=V(0,Math.cos(t),-Math.sin(t));
-   const H=77.5*k,Lc=35.84*k;const F0=V(25,50,-2.0);const at=F0.clone().addScaledVector(p,-Lc); // at = rear-bottom corner
+  {const k=.44,t=.2;const d=V(0,Math.sin(t),Math.cos(t)),p=V(0,Math.cos(t),-Math.sin(t));
+   const H=77.5*k,Lc=35.84*k,Wd=13.4*k;const at=V(25,32.0,1.5); // at = rear-bottom corner: just ahead of the motor, over the front half of the bash guard
    flipWinding(gCtrl); // the controller STL is saved inside-out
    const [gX,gRest]=splitGeo(gCtrl,(x)=>x>134.3);const [gFin2,gBody]=splitGeo(gRest,(x)=>x>133.95);
    const cOpts=sx=>({pivot:[121.3,145.9,0],ex:V(sx*k,0,0),ey:p.clone().multiplyScalar(-k),ez:d.clone().multiplyScalar(k),at});
@@ -482,9 +486,9 @@ export async function buildBike(base='split/',mountBase='mount/'){
    for(let n=0;n<uv.count;n++)uv.setXY(n,(uv.getX(n)-bb.min.x)/(bb.max.x-bb.min.x),(uv.getY(n)-bb.min.y)/(bb.max.y-bb.min.y));
    const ptex=perfTexPoly(plate,bb.min.x,bb.min.y,bb.max.x-bb.min.x,bb.max.y-bb.min.y,1.25,.75);
    const pm=new THREE.MeshStandardMaterial({color:0x0c0d10,metalness:.55,roughness:.5,alphaMap:ptex,alphaTest:.5,side:THREE.DoubleSide});
-   for(const xs of[25-6.75,25-6.45,25+6.45,25+6.75]){const m=new THREE.Mesh(pg,pm);m.matrixAutoUpdate=false;m.matrix.copy(PLANE_YZ()).setPosition(xs,0,0);m.castShadow=true;m.name='ebmx_bracket';G.add(m);}
-   const back=new THREE.Mesh(new THREE.BoxGeometry(13.2,.35,H-1),M.anoBlack);back.position.copy(at).addScaledVector(d,H/2).addScaledVector(p,-.25).setX(25);back.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),p.clone().negate(),d));back.name='ebmx_bracket_back';G.add(back);
-   for(const sx of[-1,1]){bolt(V(25+sx*6.8,B0.y-1.2,B0.z+1.6),V(sx,0,0),.5,.4);bolt(V(25+sx*6.8,31.0,21.5),V(sx,0,0),.5,.4);bolt(V(25+sx*6.8,30.2,4.5),V(sx,0,0),.5,.4);}
+   for(const xs of[25-Wd-.6,25-Wd-.3,25+Wd+.3,25+Wd+.6]){const m=new THREE.Mesh(pg,pm);m.matrixAutoUpdate=false;m.matrix.copy(PLANE_YZ()).setPosition(xs,0,0);m.castShadow=true;m.name='ebmx_bracket';G.add(m);}
+   const back=new THREE.Mesh(new THREE.BoxGeometry(2*Wd+1,.35,H-1),M.anoBlack);back.position.copy(at).addScaledVector(d,H/2).addScaledVector(p,-.25).setX(25);back.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),p.clone().negate(),d));back.name='ebmx_bracket_back';G.add(back);
+   for(const sx of[-1,1]){const bx=25+sx*(Wd+.65);bolt(V(bx,B0.y-1.2,B0.z+1.6),V(sx,0,0),.5,.4);bolt(V(bx,31.0,21.5),V(sx,0,0),.5,.4);bolt(V(bx,30.2,4.5),V(sx,0,0),.5,.4);}
    // phase leads + signal loom out of the top of the controller, back into the frame and down to the motor
    const top=at.clone().addScaledVector(d,H+.2).addScaledVector(p,3.0);const mt=motW([-81,-100,22]);
    [0x1d4ed8,0xf5c518,0x22aa55,0x111111].forEach((cl2,i)=>{const o=V(-1.8+i*1.2,0,0);
@@ -492,11 +496,11 @@ export async function buildBike(base='split/',mountBase='mount/'){
    for(const sx of[-1,1]){const c0=top.clone().addScaledVector(p,9).add(V(sx*3.2,0,0));
      G.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([c0,c0.clone().add(V(0,.6,2.4)),V(25+sx*3.6,52.5,46.5),V(25+sx*4.2,53.5,50.5)]),24,.26,8),M.anoBlack));}
    // skid plate: wraps under the controller and the motor, triangle-perforated side flanges
-   const prof=[[-1,-4.4],[47,-4.4],[51.1,-2.4],[52.9,3.4],[52.3,3.6],[50.5,-1.9],[46.7,-3.8],[-1,-3.8]];
+   const prof=[[-1,-4.4],[45.5,-4.4],[49.6,-2.4],[51.0,2.6],[50.4,2.8],[49.0,-1.9],[45.2,-3.8],[-1,-3.8]]; // ends under the controller with a short lip
    const ss=new THREE.Shape();ss.moveTo(...prof[0]);for(const q of prof.slice(1))ss.lineTo(...q);ss.closePath();
    const sk=slabX(ss,25-7.8,25+7.8,M.skid,.15);sk.name='skid';G.add(sk);
-   const tex=perfTex(53,5.2);const fm=new THREE.MeshStandardMaterial({color:0x101114,metalness:.6,roughness:.45,alphaMap:tex,alphaTest:.5,side:THREE.DoubleSide});
-   for(const s of[-1,1]){const fl=new THREE.Mesh(new THREE.PlaneGeometry(52,5.2),fm);fl.rotation.set(Math.PI/2,s*Math.PI/2,0);fl.position.set(25+s*7.75,25,-1.6);fl.castShadow=true;G.add(fl);}}
+   const tex=perfTex(50,5.2);const fm=new THREE.MeshStandardMaterial({color:0x101114,metalness:.6,roughness:.45,alphaMap:tex,alphaTest:.5,side:THREE.DoubleSide});
+   for(const s of[-1,1]){const fl=new THREE.Mesh(new THREE.PlaneGeometry(49.5,5.2),fm);fl.rotation.set(Math.PI/2,s*Math.PI/2,0);fl.position.set(25+s*7.75,23.75,-1.6);fl.castShadow=true;G.add(fl);}}
 
   // ---- foot controls ----
   // LEFT: user's foot brake at full kit scale: polished hanger + peg, BLACK master cylinder + pedal; arch sits under the swing-arm pivot

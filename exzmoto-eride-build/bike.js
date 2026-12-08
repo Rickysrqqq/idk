@@ -69,7 +69,6 @@ export function materials(){
   M.chain=new THREE.MeshStandardMaterial({color:0x5d6168,metalness:.9,roughness:.5,envMapIntensity:.6});
   M.pegAlu=new THREE.MeshStandardMaterial({color:0x9da1a8,metalness:1,roughness:.42,envMapIntensity:.8});
   M.fbBlack=new THREE.MeshPhysicalMaterial({color:0x15171c,metalness:.75,roughness:.3,clearcoat:.6,clearcoatRoughness:.18,envMapIntensity:1.25}); // satin black anodised billet (foot brake)
-  M.skid=new THREE.MeshStandardMaterial({color:0x0d0e10,metalness:.35,roughness:.55});
   return M;
 }
 
@@ -274,21 +273,6 @@ function batteryLid(M){
   g.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;}});return g;
 }
 
-// triangle-perforated alpha texture (EBMX-style skid / guard panels)
-function perfTex(w,h){const c=document.createElement('canvas');c.width=512;c.height=Math.round(512*h/w);const x=c.getContext('2d');
-  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';const s=c.width/ (w/1.6);
-  for(let j=1;j*s*.9<c.height-s*.6;j++)for(let i=1;i*s<c.width-s*.6;i++){const cx=i*s+(j%2?s/2:0),cy=j*s*.9;if(cx>c.width-s*.6)continue;const up=(i+j)%2;
-    x.beginPath();if(up){x.moveTo(cx,cy-s*.32);x.lineTo(cx+s*.33,cy+s*.26);x.lineTo(cx-s*.33,cy+s*.26);}else{x.moveTo(cx,cy+s*.32);x.lineTo(cx+s*.33,cy-s*.26);x.lineTo(cx-s*.33,cy-s*.26);}x.fill();}
-  const t=new THREE.CanvasTexture(c);t.anisotropy=8;return t;}
-
-function perfTexPoly(poly,x0,y0,w,h,pitch=1.3,margin=.8){const S=40;const c=document.createElement('canvas');c.width=Math.round(w*S);c.height=Math.round(h*S);const x=c.getContext('2d');
-  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';
-  const inside=(px,py)=>{let r=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [xi,yi]=poly[i],[xj,yj]=poly[j];if(((yi>py)!=(yj>py))&&(px<(xj-xi)*(py-yi)/(yj-yi)+xi))r=!r;}return r;};
-  const edgeD=(px,py)=>{let m=1e9;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [ax,ay]=poly[j],[bx,by]=poly[i];const dx=bx-ax,dy=by-ay;const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy)));m=Math.min(m,Math.hypot(px-ax-t*dx,py-ay-t*dy));}return m;};
-  const s=pitch;for(let j=0;j*s*.9<h;j++)for(let i=0;i*s<w;i++){const cx=x0+i*s+(j%2?s/2:0),cy=y0+j*s*.9;if(!inside(cx,cy)||edgeD(cx,cy)<margin)continue;const up=(i+j)%2;
-    const X=(cx-x0)*S,Y=c.height-(cy-y0)*S,q=s*S;x.beginPath();if(up){x.moveTo(X,Y-q*.3);x.lineTo(X+q*.31,Y+q*.24);x.lineTo(X-q*.31,Y+q*.24);}else{x.moveTo(X,Y+q*.3);x.lineTo(X+q*.31,Y-q*.24);x.lineTo(X-q*.31,Y-q*.24);}x.fill();}
-  const t=new THREE.CanvasTexture(c);t.anisotropy=8;return t;}
-
 function chainLoop(M,c1,r1,c2,r2,x1,x2=x1){ // roller chain around two sprockets (centres in Y,Z); x blends x1 -> x2 front to rear
   const g=new THREE.Group();const P1=new THREE.Vector2(c1.y,c1.z),P2=new THREE.Vector2(c2.y,c2.z);
   const D=P2.clone().sub(P1);const dist=D.length();const u=D.clone().normalize();const nrm=new THREE.Vector2(-u.y,u.x);
@@ -350,19 +334,9 @@ export async function buildBike(base='split/',mountBase='mount/'){
 
   // ---- motor (user's motor mod: finned motor + bash guard + cover), output on the RIGHT like the real bike ----
   const MK=.85,MOT_PIV=[-81.1,-114.5,0],MOT_AT=V(24,5.5,-3);
-  {const [gShaftEnd,gMotor]=splitGeo(gMot,(x,y,z)=>x<-94.2);
-   parts.motor=add(gMotor,M.anoBlack,{pivot:MOT_PIV,ex:V(-MK,0,0),ey:V(0,MK,0),ez:V(0,0,MK),at:MOT_AT},'motor');}
+  parts.motor=add(gMot,M.fbBlack,{pivot:MOT_PIV,ex:V(-MK,0,0),ey:V(0,MK,0),ez:V(0,0,MK),at:MOT_AT},'motor'); // used exactly as supplied
   const motW=(p)=>V(MOT_AT.x-MK*(p[0]-MOT_PIV[0]),MOT_AT.y+MK*(p[1]-MOT_PIV[1]),MOT_AT.z+MK*(p[2]-MOT_PIV[2]));
   const MS=motW([-93.2,-101.2,3.3]);                                   // output shaft / front sprocket
-  {const cc=motW([-71.1,-101.2,9.8]);const cg=new THREE.Group();cg.name='motor_cover';
-   const blk=M.anoBlack.clone();blk.side=THREE.DoubleSide;const pol=M.alu.clone();pol.side=THREE.DoubleSide;
-   const lath=(pts,mat)=>{const g=new THREE.LatheGeometry(pts.map(([r,h])=>new THREE.Vector2(r,h)),80);g.rotateZ(Math.PI/2);const m=new THREE.Mesh(g,mat);m.castShadow=m.receiveShadow=true;cg.add(m);};
-   lath([[0,1.05],[1.3,1.02],[1.55,.92],[1.62,.8]],pol);                       // polished centre cap
-   lath([[1.62,.8],[2.1,.78],[2.25,.66],[4.7,.55],[4.9,.5]],blk);              // black anodised dish
-   lath([[4.9,.5],[5.25,.42],[5.75,.18],[5.95,0]],pol);                        // machined chamfer ring
-   lath([[5.95,0],[5.95,-.7]],blk);
-   cg.position.set(cc.x-.05,cc.y,cc.z);G.add(cg);
-   for(let i=0;i<6;i++){const a=(i+.5)/6*Math.PI*2;bolt(V(cc.x-.6,cc.y+Math.cos(a)*3.9,cc.z+Math.sin(a)*3.9),V(-1,0,0),.3,.26);}}
   // ---- drive (RIGHT side) ----
   const CX=31.1;
   add('sprock',M.anoBlack,{pivot:[12.5,12.45,.5],ex:V(0,1,0),ey:V(0,0,-1),ez:V(-.6,0,0),at:V(CX,REAR_AXLE.y,REAR_AXLE.z)},'rear_sprocket');
@@ -488,23 +462,7 @@ export async function buildBike(base='split/',mountBase='mount/'){
    const top=at.clone().addScaledVector(d,H).addScaledVector(p,Th*.5);
    for(const sx of[-1,1]){const c0=top.clone().add(V(sx*2.6,0,0));
      G.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([c0.clone().addScaledVector(d,-.4),c0.clone().addScaledVector(d,.9),c0.clone().addScaledVector(d,2.0).addScaledVector(p,-1.5),c0.clone().addScaledVector(d,2.6).addScaledVector(p,-4.5)]),20,.3,8),M.anoBlack));}
-   // the kit frame hangs three saw-tooth tabs under the lower beam (y 20-27.5, z 12.3-17.5, outer face x 13.9 / 36.1);
-   // skin them with a thin frame-coloured web that has one smooth lower edge, so it reads as part of the casting
-   const inf=new THREE.Shape();inf.moveTo(27.6,19.4);inf.lineTo(27.6,14.9);inf.splineThru([[26.4,13.3],[24.6,12.35],[22.4,12.35],[20.9,13.1],[20.05,14.8],[19.7,17.2]].map(([u,v])=>new THREE.Vector2(u,v)));inf.closePath();
-   for(const [x0,x1] of[[13.45,13.95],[36.05,36.55]]){const m=facetSlabX(inf,x0,x1,M.frame,.12,.12);m.name='frame_infill';G.add(m);}
-   // skid plate: wraps under the controller and the motor, triangle-perforated side flanges
-   const prof=[[-1,-4.4],[27,-4.4],[31.5,-2.6],[33.6,1.5],[33.0,1.6],[31.0,-2.0],[26.8,-3.8],[-1,-3.8]]; // belly + front ramp
-   const ss=new THREE.Shape();ss.moveTo(...prof[0]);for(const q of prof.slice(1))ss.lineTo(...q);ss.closePath();
-   const sk=slabX(ss,25-7.8,25+7.8,M.skid,.15);sk.name='skid';G.add(sk);
-   const tex=perfTex(31,5.2);const fm=new THREE.MeshStandardMaterial({color:0x0d0e10,metalness:.35,roughness:.55,alphaMap:tex,alphaTest:.5,side:THREE.DoubleSide});
-   // front guard rising to the controller: triangle-perforated (you see the dark motor through it), framed by solid rims
-   {const segs=[[[33.3,1.4],[33.1,8.0]],[[33.1,8.0],[31.45,14.2]]];
-    for(const [[y1,z1],[y2,z2]] of segs){const L=Math.hypot(y2-y1,z2-z1),ey=V(0,(y2-y1)/L,(z2-z1)/L),ex=V(1,0,0),ez=ex.clone().cross(ey);
-     const ft=perfTex(15.6,L);const pm=fm.clone();pm.alphaMap=ft;
-     const pl=new THREE.Mesh(new THREE.PlaneGeometry(15.0,L),pm);pl.matrixAutoUpdate=false;pl.matrix.makeBasis(ex,ey,ez).setPosition(25,(y1+y2)/2,(z1+z2)/2);pl.castShadow=true;pl.name='skid_front';G.add(pl);
-     for(const sx of[-1,1]){const r=new THREE.Mesh(new THREE.BoxGeometry(.6,L+.3,.45),M.skid);r.matrixAutoUpdate=false;r.matrix.makeBasis(ex,ey,ez).setPosition(25+sx*7.5,(y1+y2)/2,(z1+z2)/2);r.castShadow=true;G.add(r);}}
-    const lip=new THREE.Mesh(new THREE.BoxGeometry(15.6,.45,.7),M.skid);const d2=V(0,-1.65,6.2).normalize();lip.matrixAutoUpdate=false;lip.matrix.makeBasis(V(1,0,0),d2,V(1,0,0).cross(d2)).setPosition(25,31.45,14.2);G.add(lip);}
-   for(const s of[-1,1]){const fl=new THREE.Mesh(new THREE.PlaneGeometry(31,5.2),fm);fl.rotation.set(Math.PI/2,s*Math.PI/2,0);fl.position.set(25+s*7.75,14.5,-1.6);fl.castShadow=true;G.add(fl);}}
+  }
 
   // ---- foot controls ----
   // LEFT: user's foot brake at full kit scale: polished hanger + peg, BLACK master cylinder + pedal; arch sits under the swing-arm pivot

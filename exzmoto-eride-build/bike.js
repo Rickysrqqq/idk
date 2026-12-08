@@ -248,31 +248,6 @@ function facetSlabX(shape,x0,x1,mat,bt=1.5,bs=1.2){
   const m=new THREE.Mesh(g2,mat);m.matrixAutoUpdate=false;m.matrix.copy(PLANE_YZ()).setPosition(x0+bt,0,0);m.castShadow=m.receiveShadow=true;return m;}
 const shapeOf=pts=>{const q=new THREE.Shape();q.moveTo(...pts[0]);for(const t of pts.slice(1))q.lineTo(...t);q.closePath();return q;};
 
-// ---- battery lid: chunky chamfered black cover on top of the frame from the seat to the head tube (like the real bike).
-//      its rear tucks under the seat nose, a raised hump just ahead of the seat, top falls away to the head tube ----
-function batteryLid(M){
-  const g=new THREE.Group();
-  const prof=[[-6,51.6],[-6,59.0],[-4.5,60.4],[3.4,61.0],[5.2,63.4],[7.6,64.9],[15,65.2],[22,64.6],[26.6,63.0],[29.8,60.4],[31.4,56.8],[31.2,52.6],[29.8,51.6]];
-  g.add(facetSlabX(shapeOf(prof),25-8.3,25+8.3,M.plastic,1.7,1.35));
-  // raised centre panel on top
-  g.add(facetSlabX(shapeOf([[8.6,64.6],[15,64.9],[21.4,64.3],[21.4,65.3],[15,65.95],[8.6,65.65]]),25-3.6,25+3.6,M.black,.45,.35));
-  const groove=new THREE.MeshStandardMaterial({color:0x020203,roughness:1});
-  for(const sx of[-1,1]){
-    // shut line along each flank and a vent cluster at the front
-    const seam=new THREE.Mesh(new THREE.BoxGeometry(.08,23,.22),groove);seam.position.set(25+sx*8.32,17.5,59.4);seam.rotation.x=.035;g.add(seam);
-    for(let i=0;i<4;i++){const v=new THREE.Mesh(new THREE.BoxGeometry(.1,2.6,.42),groove);v.position.set(25+sx*8.32,26.4-i*.45,57.6-i*1.0);v.rotation.x=-.35;g.add(v);}
-    // two ti bolts holding the lid down
-    for(const y of[3.5,21.0]){const b=tiBolt(M,.42,.32);orient(b,V(25+sx*8.32,y,55.0),V(sx,0,0));g.add(b);}}
-  // key ignition on the left flank of the cover, up high (as on the real bike), key in
-  const KY=12.5,KZ=60.3;
-  const port=new THREE.Mesh(new THREE.CylinderGeometry(1.15,1.15,.7,32).rotateZ(Math.PI/2),M.black);port.position.set(16.45,KY,KZ);g.add(port);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(1.15,.16,10,40).rotateY(Math.PI/2),M.alu);ring.position.set(16.1,KY,KZ);g.add(ring);
-  const cap=new THREE.Mesh(new THREE.CylinderGeometry(.62,.62,.3,24).rotateZ(Math.PI/2),M.alu);cap.position.set(16.0,KY,KZ);g.add(cap);
-  const blade=new THREE.Mesh(new THREE.BoxGeometry(.9,.22,1.05),M.alu);blade.position.set(15.45,KY,KZ);g.add(blade);
-  const head=new THREE.Mesh(new THREE.BoxGeometry(.5,1.0,2.1),M.black);head.position.set(14.8,KY,KZ);g.add(head);
-  g.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;}});return g;
-}
-
 function chainLoop(M,c1,r1,c2,r2,x1,x2=x1){ // roller chain around two sprockets (centres in Y,Z); x blends x1 -> x2 front to rear
   const g=new THREE.Group();const P1=new THREE.Vector2(c1.y,c1.z),P2=new THREE.Vector2(c2.y,c2.z);
   const D=P2.clone().sub(P1);const dist=D.length();const u=D.clone().normalize();const nrm=new THREE.Vector2(-u.y,u.x);
@@ -294,7 +269,7 @@ function chainLoop(M,c1,r1,c2,r2,x1,x2=x1){ // roller chain around two sprockets
 export async function buildBike(base='split/',mountBase='mount/'){
   const M=materials();
   const G=new THREE.Group();G.name='bike';
-  const names=['Eride_RAW_Model','Seat','top_clamp','bottom_clamp','tube_a','tube_b','cap_a','cap_b','fork_lowers','sprock','peg_b'];
+  const names=['Eride_RAW_Model','Seat','top_clamp','bottom_clamp','tube_a','tube_b','cap_a','cap_b','fork_lowers','sprock','peg_b','battery_holder'];
   const geo={};await Promise.all(names.map(async n=>geo[n]=await loadSTL(base+n+'.stl')));
   const [gBr,gFin,gCtrl,gFb,gPlate,gMot]=await Promise.all(['bracket_v8.stl','fin_v8.stl','contrloer_stls/obj_1_contrloer.stl','footbrake_stls/obj_1_footbrake%20(3).stl','plate.stl','motor_mod.stl'].map(f=>loadSTL(mountBase+f)));
   const add=(g,mat,opts,name)=>{const m=new THREE.Mesh(typeof g==='string'?geo[g]:g,mat);m.name=name||g;m.castShadow=m.receiveShadow=true;place(m,opts);G.add(m);return m;};
@@ -333,7 +308,7 @@ export async function buildBike(base='split/',mountBase='mount/'){
   G.add(rod(REAR_AXLE.clone().add(V(-9.6,0,0)),REAR_AXLE.clone().add(V(9.6,0,0)),.75,M.ti));
 
   // ---- motor (user's motor mod: finned motor + bash guard + cover), output on the RIGHT like the real bike ----
-  const MK=.85,MOT_PIV=[-81.1,-114.5,0],MOT_AT=V(24,5.5,-3);
+  const MK=.85,MOT_PIV=[-81.1,-114.5,0],MOT_AT=V(24,5.5,.8);
   parts.motor=add(gMot,M.fbBlack,{pivot:MOT_PIV,ex:V(-MK,0,0),ey:V(0,MK,0),ez:V(0,0,MK),at:MOT_AT},'motor'); // used exactly as supplied
   const motW=(p)=>V(MOT_AT.x-MK*(p[0]-MOT_PIV[0]),MOT_AT.y+MK*(p[1]-MOT_PIV[1]),MOT_AT.z+MK*(p[2]-MOT_PIV[2]));
   const MS=motW([-93.2,-101.2,3.3]);                                   // output shaft / front sprocket
@@ -439,11 +414,11 @@ export async function buildBike(base='split/',mountBase='mount/'){
      const dec=new THREE.Mesh(dg,new THREE.MeshPhysicalMaterial({map:t,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,roughness:.35,clearcoat:.8}));dec.name='plate_number';G.add(dec);}
    const hl=headlight(M);hl.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1,0,0),Aw,Fw));hl.position.copy(fork(0,4.3,13.4));hl.name='headlight';G.add(hl);parts.headlight=hl;}
 
-  // ---- body: battery lid stands proud in front of the seat; seat sits on the frame, tail over the rear wheel ----
-  parts.cover=grp(batteryLid(M),'battery_lid');
-  // seat (kit STL): wide padded end FORWARD resting on the back of the battery lid, narrow tail at the BACK kicking up over the rear wheel (as in the photos)
+  // ---- body: kit battery cover + kit seat ----
+  // kit battery cover (battery_holder.stl) as supplied: hinge barrel tucked under the seat nose so its top runs flush into the seat, front lip on the frame by the head
+  parts.cover=add('battery_holder',M.plastic,{pivot:[10.87,25,8.3],ex:V(-1,0,0),ey:V(0,-1,0),ez:V(0,0,1),at:V(25,7,61.3)},'battery_cover');
+  // seat (kit STL): wide padded end FORWARD over the cover's hinge, narrow tail at the BACK kicking up over the rear wheel (as in the photos)
   {const a=27*Math.PI/180;parts.seat=add('Seat',M.seat,{pivot:[0,0,0],ex:V(1,0,0),ey:V(0,Math.cos(a),Math.sin(a)),ez:V(0,-Math.sin(a),Math.cos(a)),at:V(15.1,-34.89,39.5)});}
-  {const base=facetSlabX(shapeOf([[-20,57.6],[-20,59.6],[-26,62.2],[-32,64.8],[-38,67.2],[-44,69.6],[-49,71.4],[-50.2,70.4],[-49,67.6]]),20.7,29.3,M.seat,.9,.6);base.name='seat_base';G.add(base);}
   // rear shock: swing-arm tab -> frame mount
   {const sh=realShock(M,V(25,-7.6,28.2),V(25,12.6,40.6));sh.name='shock';G.add(sh);parts.shock=sh;}
 

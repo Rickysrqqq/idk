@@ -66,7 +66,6 @@ export function materials(){
   M.screen=new THREE.MeshStandardMaterial({color:0x05070d,emissive:0xdfe8ff,emissiveIntensity:1.2,roughness:.2});
   M.barAlu=new THREE.MeshStandardMaterial({color:0xd4d8de,metalness:1,roughness:.2});
   M.plateMat=new THREE.MeshPhysicalMaterial({color:0x0a0b0e,metalness:0,roughness:.58,clearcoat:.2,clearcoatRoughness:.45,envMapIntensity:.6});
-  M.chain=new THREE.MeshStandardMaterial({color:0x5d6168,metalness:.9,roughness:.5,envMapIntensity:.6});
   M.pegAlu=new THREE.MeshStandardMaterial({color:0x9da1a8,metalness:1,roughness:.42,envMapIntensity:.8});
   M.fbBlack=new THREE.MeshPhysicalMaterial({color:0x15171c,metalness:.75,roughness:.3,clearcoat:.6,clearcoatRoughness:.18,envMapIntensity:1.25}); // satin black anodised billet (foot brake)
   return M;
@@ -248,24 +247,6 @@ function facetSlabX(shape,x0,x1,mat,bt=1.5,bs=1.2){
   const m=new THREE.Mesh(g2,mat);m.matrixAutoUpdate=false;m.matrix.copy(PLANE_YZ()).setPosition(x0+bt,0,0);m.castShadow=m.receiveShadow=true;return m;}
 const shapeOf=pts=>{const q=new THREE.Shape();q.moveTo(...pts[0]);for(const t of pts.slice(1))q.lineTo(...t);q.closePath();return q;};
 
-function chainLoop(M,c1,r1,c2,r2,x1,x2=x1){ // roller chain around two sprockets (centres in Y,Z); x blends x1 -> x2 front to rear
-  const g=new THREE.Group();const P1=new THREE.Vector2(c1.y,c1.z),P2=new THREE.Vector2(c2.y,c2.z);
-  const D=P2.clone().sub(P1);const dist=D.length();const u=D.clone().normalize();const nrm=new THREE.Vector2(-u.y,u.x);
-  const al=Math.asin((r2-r1)/dist);const rot=(v,a)=>new THREE.Vector2(v.x*Math.cos(a)-v.y*Math.sin(a),v.x*Math.sin(a)+v.y*Math.cos(a));
-  const nA=rot(nrm,al),nB=rot(nrm.clone().negate(),-al);const path=[];
-  const arc=(C,r,a0,a1,n)=>{for(let i=0;i<=n;i++){const a=a0+(a1-a0)*i/n;path.push(new THREE.Vector2(C.x+Math.cos(a)*r,C.y+Math.sin(a)*r));}};const ang=v=>Math.atan2(v.y,v.x);
-  let a1s=ang(nA),a1e=ang(nB);while(a1e<a1s)a1e+=Math.PI*2;let a2s=ang(nB),a2e=ang(nA);while(a2e<a2s)a2e+=Math.PI*2;
-  arc(P1,r1,a1s,a1e,24);arc(P2,r2,a2s,a2e,60);path.push(path[0].clone());
-  let total=0;const seg=[];for(let i=1;i<path.length;i++){const l=path[i].distanceTo(path[i-1]);seg.push(l);total+=l;}
-  const pitch=.62,N=Math.floor(total/pitch);const plates=new THREE.InstancedMesh(new THREE.BoxGeometry(.7,.62,.28),M.anoBlack,N);
-  const rollers=new THREE.InstancedMesh(new THREE.CylinderGeometry(.2,.2,.75,8).rotateZ(Math.PI/2),M.chain,N);const o=new THREE.Object3D();
-  let si=0,acc=0;for(let k=0;k<N;k++){const s=k*total/N;while(si<seg.length-1&&acc+seg[si]<s){acc+=seg[si];si++;}
-    const t=(s-acc)/seg[si];const p=path[si].clone().lerp(path[si+1],t);const dir=path[si+1].clone().sub(path[si]).normalize();
-    const f=THREE.MathUtils.clamp((p.x-c1.y)/(c2.y-c1.y),0,1);
-    o.position.set(x1+(x2-x1)*f,p.x,p.y);o.rotation.set(Math.atan2(dir.y,dir.x),0,0);o.updateMatrix();plates.setMatrixAt(k,o.matrix);rollers.setMatrixAt(k,o.matrix);}
-  plates.castShadow=true;g.add(plates,rollers);return g;
-}
-
 export async function buildBike(base='split/',mountBase='mount/'){
   const M=materials();
   const G=new THREE.Group();G.name='bike';
@@ -310,14 +291,9 @@ export async function buildBike(base='split/',mountBase='mount/'){
   // ---- motor (user's motor mod: finned motor + bash guard + cover), output on the RIGHT like the real bike ----
   const MK=.85,MOT_PIV=[-81.1,-114.5,0],MOT_AT=V(24,5.5,.8);
   parts.motor=add(gMot,M.fbBlack,{pivot:MOT_PIV,ex:V(-MK,0,0),ey:V(0,MK,0),ez:V(0,0,MK),at:MOT_AT},'motor'); // used exactly as supplied
-  const motW=(p)=>V(MOT_AT.x-MK*(p[0]-MOT_PIV[0]),MOT_AT.y+MK*(p[1]-MOT_PIV[1]),MOT_AT.z+MK*(p[2]-MOT_PIV[2]));
-  const MS=motW([-93.2,-101.2,3.3]);                                   // output shaft / front sprocket
-  // ---- drive (RIGHT side) ----
+  // ---- rear sprocket (kit sprock.stl, RIGHT side); no chain ----
   const CX=31.1;
   add('sprock',M.anoBlack,{pivot:[12.5,12.45,.5],ex:V(0,1,0),ey:V(0,0,-1),ez:V(-.6,0,0),at:V(CX,REAR_AXLE.y,REAR_AXLE.z)},'rear_sprocket');
-  {const fs=new THREE.Mesh(new THREE.CylinderGeometry(2.8,2.8,.6,24).rotateZ(Math.PI/2),M.anoBlack);fs.position.copy(MS);G.add(fs);
-   const nut=new THREE.Mesh(new THREE.CylinderGeometry(.8,.8,.5,6).rotateZ(Math.PI/2),M.ti);nut.position.copy(MS).add(V(.5,0,0));G.add(nut);
-   G.add(chainLoop(M,MS,2.9,REAR_AXLE,12.2,MS.x,CX));}
 
   // ---- REAR BRAKE (LEFT side): Ultra Bee caliper on the EXZMOTO bracket_v8 + fin_v8, drilled rotor ----
   {const rot=new THREE.Mesh(drilledRotor(M,10.6),M.rotor);rot.matrixAutoUpdate=false;rot.matrix.copy(PLANE_YZ()).setPosition(RX,REAR_AXLE.y,REAR_AXLE.z);rot.castShadow=true;rot.name='rear_rotor';G.add(rot);parts.rearRotor=rot;}

@@ -469,15 +469,16 @@ export async function buildBike(base='split/',mountBase='mount/'){
   //      frame's front face, under the top beam, above the lower tabs and the bash guard,
   //      hung on a black triangle-cut bracket bolted to the frame, raised X fins machined silver ----
   {const k=.44,t=.26;const d=V(0,Math.sin(t),Math.cos(t)),p=V(0,Math.cos(t),-Math.sin(t)); // leans at the frame's front-face angle
-   const H=77.5*k,Lc=35.84*k,Wd=13.4*k;const at=V(25,30.7,10.5); // at = rear-bottom corner: back face flush on the frame's front face, top tucked under the top beam
+   const kx=.34,H=77.5*k,Lc=35.84*k,Wd=Lc/2,Th=13.4*kx; // X face points FORWARD at the forks; slim (Th thick), Wd = half-width
+   const at=V(25,30.7,10.5); // at = rear-bottom corner: back face flush on the frame's front face, top tucked under the top beam
    flipWinding(gCtrl); // the controller STL is saved inside-out
    const [gX,gRest]=splitGeo(gCtrl,(x)=>x>134.3);const [gFin2,gBody]=splitGeo(gRest,(x)=>x>133.95);
-   const cOpts=sx=>({pivot:[121.3,145.9,0],ex:V(sx*k,0,0),ey:p.clone().multiplyScalar(-k),ez:d.clone().multiplyScalar(k),at});
-   const cl=add(gBody,M.ctrlBody,cOpts(-1),'ebmx_v3');add(gFin2,M.ctrlFin,cOpts(-1),'ebmx_v3_fins');add(gX,M.ctrlX,cOpts(-1),'ebmx_v3_x');
-   add(gBody,M.ctrlBody,cOpts(1),'ebmx_v3_r');add(gFin2,M.ctrlFin,cOpts(1),'ebmx_v3_fins_r');add(gX,M.ctrlX,cOpts(1),'ebmx_v3_x_r');parts.ctrl=cl;
-   const cW=(sx,py,pz,px=134.7)=>at.clone().add(V(sx*k*(px-121.3),0,0)).addScaledVector(p,k*(145.9-py)).addScaledVector(d,k*pz); // print -> world
+   // print x (back face 121.3 -> X fins 134.7) -> forward, print y (width) -> across the bike, print z -> up the lean; back face flush on the frame
+   const cOpts={pivot:[121.3,128.0,0],ex:p.clone().multiplyScalar(kx),ey:V(-k,0,0),ez:d.clone().multiplyScalar(k),at};
+   const cl=add(gBody,M.ctrlBody,cOpts,'ebmx_v3');add(gFin2,M.ctrlFin,cOpts,'ebmx_v3_fins');add(gX,M.ctrlX,cOpts,'ebmx_v3_x');parts.ctrl=cl;
+   const cW=(py,pz,px=134.7)=>at.clone().addScaledVector(p,kx*(px-121.3)).add(V(-k*(py-128.0),0,0)).addScaledVector(d,k*pz); // print -> world
    // corner screws on each finned face
-   for(const sx of[-1,1])for(const [py,pz] of[[111.6,2.2],[144.4,2.2],[111.6,74.6],[144.4,74.6]]){const sc=tiBolt(M,.3,.22);orient(sc,cW(sx,py,pz,134.75),V(sx,0,0));sc.name='ebmx_screw';G.add(sc);}
+   for(const [py,pz] of[[111.6,2.2],[144.4,2.2],[111.6,74.6],[144.4,74.6]]){const sc=tiBolt(M,.3,.22);orient(sc,cW(py,pz,134.75),p);sc.name='ebmx_screw';G.add(sc);}
    // bracket: two triangle-cut side plates filling the gap between the controller's back and the frame / motor, + a back plate
    const A0=at.clone(),B0=at.clone().addScaledVector(d,H);
    const plate=[[A0.y,A0.z],[B0.y,B0.z],[B0.y+.8,B0.z+4.0],[37.2,41.0],[34.0,32.5],[31.9,25.0],[29.4,18.0],[28.7,10],[28.7,A0.z]];
@@ -490,10 +491,10 @@ export async function buildBike(base='split/',mountBase='mount/'){
    const back=new THREE.Mesh(new THREE.BoxGeometry(2*Wd+1,.35,H-1),M.anoBlack);back.position.copy(at).addScaledVector(d,H/2).addScaledVector(p,-.25).setX(25);back.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),p.clone().negate(),d));back.name='ebmx_bracket_back';G.add(back);
    for(const sx of[-1,1]){const bx=25+sx*(Wd+.65);bolt(V(bx,B0.y-1.2,B0.z+1.6),V(sx,0,0),.5,.4);bolt(V(bx,31.0,21.5),V(sx,0,0),.5,.4);bolt(V(bx,29.6,12.5),V(sx,0,0),.5,.4);}
    // phase leads + signal loom out of the top of the controller, back into the frame and down to the motor
-   const top=at.clone().addScaledVector(d,H+.2).addScaledVector(p,3.0);const mt=motW([-81,-100,22]);
+   const top=at.clone().addScaledVector(d,H+.2).addScaledVector(p,Th*.45);const mt=motW([-81,-100,22]);
    [0x1d4ed8,0xf5c518,0x22aa55,0x111111].forEach((cl2,i)=>{const o=V(-1.8+i*1.2,0,0);
      G.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([top.clone().add(o),top.clone().add(o).add(V(0,-1.2,2.0)),V(23.2+i*1.2,36.5,40.5),V(23.5+i*1.2,30.5,28),V(23.5+i*1.2,27.5,22),mt.clone().add(o)]),48,i<3?.42:.3,10),new THREE.MeshStandardMaterial({color:cl2,roughness:.45})));});
-   for(const sx of[-1,1]){const c0=top.clone().addScaledVector(p,9).add(V(sx*3.2,0,0));
+   for(const sx of[-1,1]){const c0=top.clone().add(V(sx*5.6,0,0));
      G.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([c0,c0.clone().add(V(0,.6,2.4)),V(25+sx*3.6,52.5,46.5),V(25+sx*4.2,53.5,50.5)]),24,.26,8),M.anoBlack));}
    // skid plate: wraps under the controller and the motor, triangle-perforated side flanges
    const prof=[[-1,-4.4],[45.5,-4.4],[49.6,-2.4],[51.0,2.6],[50.4,2.8],[49.0,-1.9],[45.2,-3.8],[-1,-3.8]]; // ends under the controller with a short lip

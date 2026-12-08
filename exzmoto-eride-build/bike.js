@@ -465,11 +465,11 @@ export async function buildBike(base='split/',mountBase='mount/'){
   // rear shock: swing-arm tab -> frame mount
   {const sh=realShock(M,V(25,-7.6,28.2),V(25,12.6,40.6));sh.name='shock';G.add(sh);parts.shock=sh;}
 
-  // ---- EBMX X-9000 V3 controller (user STL, finned both sides), mounted where it sits on the real bike: in front of the frame's
-  //      front down-member, over the front half of the bash guard and under the key ignition,
+  // ---- EBMX X-9000 V3 controller (user STL, finned both sides), seated in the frame's front pocket: back face flush on the
+  //      frame's front face, under the top beam, above the lower tabs and the bash guard,
   //      hung on a black triangle-cut bracket bolted to the frame, raised X fins machined silver ----
-  {const k=.44,t=.2;const d=V(0,Math.sin(t),Math.cos(t)),p=V(0,Math.cos(t),-Math.sin(t));
-   const H=77.5*k,Lc=35.84*k,Wd=13.4*k;const at=V(25,32.0,1.5); // at = rear-bottom corner: just ahead of the motor, over the front half of the bash guard
+  {const k=.44,t=.26;const d=V(0,Math.sin(t),Math.cos(t)),p=V(0,Math.cos(t),-Math.sin(t)); // leans at the frame's front-face angle
+   const H=77.5*k,Lc=35.84*k,Wd=13.4*k;const at=V(25,30.7,10.5); // at = rear-bottom corner: back face flush on the frame's front face, top tucked under the top beam
    flipWinding(gCtrl); // the controller STL is saved inside-out
    const [gX,gRest]=splitGeo(gCtrl,(x)=>x>134.3);const [gFin2,gBody]=splitGeo(gRest,(x)=>x>133.95);
    const cOpts=sx=>({pivot:[121.3,145.9,0],ex:V(sx*k,0,0),ey:p.clone().multiplyScalar(-k),ez:d.clone().multiplyScalar(k),at});
@@ -488,7 +488,7 @@ export async function buildBike(base='split/',mountBase='mount/'){
    const pm=new THREE.MeshStandardMaterial({color:0x0c0d10,metalness:.55,roughness:.5,alphaMap:ptex,alphaTest:.5,side:THREE.DoubleSide});
    for(const xs of[25-Wd-.6,25-Wd-.3,25+Wd+.3,25+Wd+.6]){const m=new THREE.Mesh(pg,pm);m.matrixAutoUpdate=false;m.matrix.copy(PLANE_YZ()).setPosition(xs,0,0);m.castShadow=true;m.name='ebmx_bracket';G.add(m);}
    const back=new THREE.Mesh(new THREE.BoxGeometry(2*Wd+1,.35,H-1),M.anoBlack);back.position.copy(at).addScaledVector(d,H/2).addScaledVector(p,-.25).setX(25);back.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(1,0,0),p.clone().negate(),d));back.name='ebmx_bracket_back';G.add(back);
-   for(const sx of[-1,1]){const bx=25+sx*(Wd+.65);bolt(V(bx,B0.y-1.2,B0.z+1.6),V(sx,0,0),.5,.4);bolt(V(bx,31.0,21.5),V(sx,0,0),.5,.4);bolt(V(bx,30.2,4.5),V(sx,0,0),.5,.4);}
+   for(const sx of[-1,1]){const bx=25+sx*(Wd+.65);bolt(V(bx,B0.y-1.2,B0.z+1.6),V(sx,0,0),.5,.4);bolt(V(bx,31.0,21.5),V(sx,0,0),.5,.4);bolt(V(bx,29.6,12.5),V(sx,0,0),.5,.4);}
    // phase leads + signal loom out of the top of the controller, back into the frame and down to the motor
    const top=at.clone().addScaledVector(d,H+.2).addScaledVector(p,3.0);const mt=motW([-81,-100,22]);
    [0x1d4ed8,0xf5c518,0x22aa55,0x111111].forEach((cl2,i)=>{const o=V(-1.8+i*1.2,0,0);

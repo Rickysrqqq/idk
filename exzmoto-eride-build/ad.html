@@ -13,7 +13,7 @@ html,body{width:540px;height:960px;overflow:hidden;background:#000}
 <script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
 <script type="module">
 import * as THREE from 'three';
-import {buildBike,FRONT_AXLE,REAR_AXLE,GROUND_Z,fork} from './bike.js';
+import {buildBike,FRONT_AXLE,REAR_AXLE,GROUND_Z,fork,NanScrub} from './bike.js';
 import {RoomEnvironment} from './lib/RoomEnvironment.js';
 import {EffectComposer} from './lib/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from './lib/addons/postprocessing/RenderPass.js';
@@ -21,6 +21,7 @@ import {UnrealBloomPass} from './lib/addons/postprocessing/UnrealBloomPass.js';
 import {BokehPass} from './lib/addons/postprocessing/BokehPass.js';
 import {OutputPass} from './lib/addons/postprocessing/OutputPass.js';
 import {RectAreaLightUniformsLib} from './lib/addons/lights/RectAreaLightUniformsLib.js';
+import {ShaderPass} from './lib/addons/postprocessing/ShaderPass.js';
 
 const W=540,H=960,DPR=2;
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
@@ -30,18 +31,18 @@ const ess=x=>x*x*(3-2*x);
 const eout=x=>1-Math.pow(1-x,3);
 
 const R=new THREE.WebGLRenderer({canvas:document.getElementById('gl'),antialias:true,preserveDrawingBuffer:true});
-R.setPixelRatio(DPR);R.setSize(W,H,false);R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=.82;
+R.setPixelRatio(DPR);R.setSize(W,H,false);R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=.85;
 R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
 RectAreaLightUniformsLib.init();
 const S=new THREE.Scene();S.background=new THREE.Color(0x07080c);S.fog=new THREE.Fog(0x07080c,700,1500);
-const pm=new THREE.PMREMGenerator(R);const env=pm.fromScene(new RoomEnvironment(),.04).texture;S.environment=env;S.environmentIntensity=.22;
+const pm=new THREE.PMREMGenerator(R);const env=pm.fromScene(new RoomEnvironment(),.04).texture;S.environment=env;S.environmentIntensity=.55;
 
 /* ---------------- studio ---------------- */
 const G0=GROUND_Z;
-const floorMat=new THREE.MeshPhysicalMaterial({color:0x15161a,metalness:.2,roughness:.3,clearcoat:.6,clearcoatRoughness:.22});
-const floor=new THREE.Mesh(new THREE.PlaneGeometry(1400,1400),floorMat);floor.position.set(25,0,G0);floor.receiveShadow=true;S.add(floor);
+const floorMat=new THREE.MeshLambertMaterial({color:0x16181e});
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),floorMat);floor.position.set(25,0,G0);floor.receiveShadow=true;S.add(floor);
 const wallMat=new THREE.MeshStandardMaterial({color:0x101216,roughness:.85,metalness:0});
-const back=new THREE.Mesh(new THREE.PlaneGeometry(1400,600),wallMat);back.rotation.y=-Math.PI/2;back.rotation.z=0;back.position.set(190,0,G0+300);
+const back=new THREE.Mesh(new THREE.PlaneGeometry(4000,1200),wallMat);back.rotation.y=-Math.PI/2;back.rotation.z=0;back.position.set(190,0,G0+300);
 back.lookAt(0,0,G0+300);S.add(back);
 // neon bars (emissive, bloomed)
 const neonBlue=new THREE.MeshBasicMaterial({color:new THREE.Color(0x3b82f6).multiplyScalar(5.5),toneMapped:false});
@@ -56,12 +57,12 @@ for(const x of[-40,90]){const m=new THREE.Mesh(new THREE.BoxGeometry(4,260,2),ne
 // side columns on camera side, out of frame mostly, for rim reflections
 for(const y of[-230,260]){const m=new THREE.Mesh(new THREE.BoxGeometry(3,3,260),neonBlue);m.position.set(-160,y,G0+120);S.add(m);}
 // lights
-const key=new THREE.SpotLight(0xffffff,2.6e4,0,.5,.65,2);key.position.set(-120,60,G0+230);key.target.position.set(25,10,G0+30);key.castShadow=true;
+const key=new THREE.SpotLight(0xfff4e8,8e3,0,.5,.65,2);key.position.set(-120,60,G0+230);key.target.position.set(25,10,G0+30);key.castShadow=true;
 key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.radius=6;key.shadow.camera.near=60;key.shadow.camera.far=500;S.add(key,key.target);
 const rimB=new THREE.RectAreaLight(0x4f8bff,4,120,260);rimB.position.set(150,-60,G0+120);rimB.lookAt(25,15,G0+40);S.add(rimB);
 const rimB2=new THREE.RectAreaLight(0x4f8bff,3,120,260);rimB2.position.set(150,120,G0+120);rimB2.lookAt(25,15,G0+40);S.add(rimB2);
-const top=new THREE.RectAreaLight(0xffffff,2.6,140,240);top.position.set(25,15,G0+200);top.lookAt(25,15,G0);S.add(top);
-const fill=new THREE.RectAreaLight(0xcfd9ff,2.4,200,120);fill.position.set(-200,20,G0+60);fill.lookAt(25,15,G0+40);S.add(fill);
+const top=new THREE.RectAreaLight(0xffffff,3.2,140,240);top.position.set(25,15,G0+200);top.lookAt(25,15,G0);S.add(top);
+const fill=new THREE.RectAreaLight(0xcfd9ff,1.6,200,120);fill.position.set(-200,20,G0+60);fill.lookAt(25,15,G0+40);S.add(fill);
 S.add(new THREE.HemisphereLight(0x8899cc,0x101014,.15));
 // floor light pool (fake bounce)
 const pool=new THREE.Mesh(new THREE.CircleGeometry(150,64),new THREE.MeshBasicMaterial({color:0x2a3f7a,transparent:true,opacity:.04,depthWrite:false}));pool.position.set(25,15,G0+.05);S.add(pool);
@@ -71,28 +72,25 @@ const bike=await buildBike();bike.traverse(o=>{if(o.isMesh)o.receiveShadow=true}
 /* ---------------- camera & post ---------------- */
 const cam=new THREE.PerspectiveCamera(35,W/H,.5,2000);cam.up.set(0,0,1);
 const comp=new EffectComposer(R);comp.setPixelRatio(DPR);comp.setSize(W,H);
-comp.addPass(new RenderPass(S,cam));
+comp.addPass(new RenderPass(S,cam));comp.addPass(new ShaderPass(NanScrub));
 const bokeh=new BokehPass(S,cam,{focus:200,aperture:.0006,maxblur:.008});comp.addPass(bokeh);
-const bloom=new UnrealBloomPass(new THREE.Vector2(W*DPR,H*DPR),.4,.5,1.0);comp.addPass(bloom);
+const bloom=new UnrealBloomPass(new THREE.Vector2(W*DPR,H*DPR),.14,.35,1.15);comp.addPass(bloom);
 comp.addPass(new OutputPass());
 
 /* ---------------- shots ---------------- */
-const FB=FRONT_AXLE.clone().add(V(-17,0,0));           // front brake (left side)
-const TC=fork(0,0,10);                                  // top clamp
-const CT=V(11.2,-6,40);                                 // EBMX controller
-const RA=REAR_AXLE.clone().add(V(-9,0,0));              // rear axle (left)
-const PV=V(12,1.5,11.2);                                // swing-arm pivot
-const SH=V(25,-12,38);                                  // shock
-const CENTER=V(25,15,G0+38);
+const RB=V(21,-49,6);                                   // Ultra Bee rear caliper on the EXZMOTO bracket + fin (left side)
+const CT=V(25,37.5,26.5);                               // EBMX X-9000 V3, X face toward the forks
+const FBK=V(6,-3,14);                                    // foot brake (black master cylinder, left)
+const BAR=V(25,40.8,80.5);                              // EMX bars on the direct-mount clamp
 // shot(name,t0,t1,target,dirFrom,dirTo,distFrom,distTo,fov,aperture,lookDrift)
 const SH_=(n,t0,t1,tg,d0,d1,r0,r1,fov,ap,drift=V(0,0,0))=>[t0,t1,tg.clone().add(d0.clone().normalize().multiplyScalar(r0)),tg.clone().add(d1.clone().normalize().multiplyScalar(r1)),tg.clone(),tg.clone().add(drift),fov,ap,n];
 const shots=[
- SH_('hero',0.0,3.2, V(25,16,G0+40), V(-1,.75,.12), V(-1,.45,.2), 760,660, 30,.0002),
- SH_('brake',3.2,6.3, FB.clone().add(V(0,0,3)), V(-1,.75,.25), V(-1,-.55,.12), 95,80, 32,.0014, V(0,-3,0)),
- SH_('clamp',6.3,8.9, TC.clone().add(V(0,0,-3)), V(-1,.9,.75), V(-1,.2,.35), 105,90, 32,.0012, V(0,0,-6)),
- SH_('ebmx',8.9,12.0, CT, V(-1,.8,.25), V(-1,-.6,.3), 78,66, 30,.0016, V(0,-3,0)),
- SH_('ti',12.0,14.7, RA.clone().add(V(0,0,1)), V(-1,.8,.35), V(-1,-.45,.25), 62,52, 30,.0018),
- [14.7,17.3,V(-170,-95,G0+30), V(-170,135,G0+34), V(25,-25,G0+34), V(25,45,G0+38), 32,.0006,'track'],
+ SH_('hero',0.0,3.2, V(25,16,G0+40), V(-1,.75,.12), V(-1,.45,.2), 640,560, 30,.0002),
+ SH_('brake',3.2,6.3, RB, V(-1,-.4,.12), V(-1,.3,.22), 105,90, 30,.0012, V(0,2,0)),
+ SH_('ebmx',6.3,9.4, CT, V(-1,.7,.04), V(-1,1.0,.1), 122,104, 30,.0010, V(0,0,2)),
+ SH_('ti',9.4,12.0, FBK, V(-1,.45,.32), V(-1,.1,.22), 80,68, 30,.0014),
+ SH_('bars',12.0,14.7, BAR, V(.3,1,.95), V(-.3,1,.9), 74,64, 30,.0010),
+ [14.7,17.3,V(-165,-70,G0+30), V(-165,105,G0+34), V(25,-49,G0+28), V(25,84,G0+30), 32,.0006,'track'],
  SH_('outro',17.3,21.0, V(25,16,G0+40), V(-1,.4,.22), V(-1,.85,.1), 640,780, 30,.0002),
 ];
 function camAt(t){
@@ -121,10 +119,11 @@ function overlay(t){
   // TikTok-style caption (persistent, like the reference)
   if(t<19.2){g.save();g.font='700 25px DMS';g.textAlign='center';g.textBaseline='middle';
     g.shadowColor='rgba(0,0,0,.85)';g.shadowBlur=6;g.fillStyle='#fff';g.fillText('Ultra Bee brakes on an E Ride???',W/2,178);g.restore();}
-  chip(t,3.5,6.1,'ULTRA BEE FRONT BRAKE','EXZMOTO BRACKET + ROTOR GUARD');
-  chip(t,6.6,8.7,'BILLET TRIPLE CLAMPS','TITANIUM PINCH BOLTS');
-  chip(t,9.2,11.8,'EBMX X-9000 V3','CONTROLLER SWAP');
-  chip(t,12.3,14.5,'TITANIUM HARDWARE','AXLES · PIVOT · ROTOR BOLTS');
+  chip(t,3.5,6.1,'ULTRA BEE REAR BRAKE','EXZMOTO BRACKET + ROTOR GUARD');
+  chip(t,6.6,9.2,'EBMX X-9000 V3','CONTROLLER SWAP');
+  chip(t,9.7,11.8,'TITANIUM HARDWARE','FOOT BRAKE · PIVOT · ROTOR BOLTS');
+  chip(t,12.3,14.5,'EMX BARS','DIRECT-MOUNT CLAMP');
+  chip(t,15.0,17.1,'17" WHEELS','FRONT + REAR');
   // end card
   if(t>18.4){
     const a=eout(clamp((t-18.4)/.6));g.save();g.globalAlpha=a;g.textAlign='center';g.textBaseline='middle';
@@ -147,7 +146,7 @@ function render(t){
   const dist=c.p.distanceTo(c.l);
   bokeh.uniforms.focus.value=dist;bokeh.uniforms.aperture.value=c.ap;bokeh.uniforms.maxblur.value=c.name==='hero'||c.name==='outro'?.004:.012;
   // gentle neon flicker-free pulse
-  bloom.strength=.4+.05*Math.sin(t*2.4);
+  bloom.strength=c.name==='bars'?.02:.14+.02*Math.sin(t*2.4); // chrome bars: keep the EMX print readable
   comp.render();
   // dip-to-black at cuts
   overlay(t);

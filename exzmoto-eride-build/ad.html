@@ -1,9 +1,6 @@
 <!doctype html>
 <html><head><meta charset="utf-8">
 <style>
-@font-face{font-family:Bebas;src:url(fonts/bebas.ttf)}
-@font-face{font-family:BarlowC;font-weight:700;src:url(fonts/barlowc700.ttf)}
-@font-face{font-family:DMS;font-weight:700;src:url(fonts/dmsans.ttf)}
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:540px;height:960px;overflow:hidden;background:#000}
 #gl{position:absolute;inset:0;width:540px;height:960px}
@@ -77,85 +74,54 @@ const bokeh=new BokehPass(S,cam,{focus:200,aperture:.0006,maxblur:.008});comp.ad
 const bloom=new UnrealBloomPass(new THREE.Vector2(W*DPR,H*DPR),.14,.35,1.15);comp.addPass(bloom);
 comp.addPass(new OutputPass());
 
-/* ---------------- shots ---------------- */
-const RB=V(21,-49,6);                                   // Ultra Bee rear caliper on the EXZMOTO bracket + fin (left side)
-const CT=V(25,37.5,26.5);                               // EBMX X-9000 V3, X face toward the forks
-const FBK=V(6,-3,14);                                    // foot brake (black master cylinder, left)
-const BAR=V(25,40.8,80.5);                              // EMX bars on the direct-mount clamp
-// shot(name,t0,t1,target,dirFrom,dirTo,distFrom,distTo,fov,aperture,lookDrift)
-const SH_=(n,t0,t1,tg,d0,d1,r0,r1,fov,ap,drift=V(0,0,0))=>[t0,t1,tg.clone().add(d0.clone().normalize().multiplyScalar(r0)),tg.clone().add(d1.clone().normalize().multiplyScalar(r1)),tg.clone(),tg.clone().add(drift),fov,ap,n];
+/* ---------------- shots: clips only, no text (reference-style product reel, EBMX V3 first) ---------------- */
+const CX=V(25,34.6,27.7);                               // centre of the EBMX V3's X face (faces the forks)
+const RB=V(21,-49,6);                                   // Ultra Bee rear caliper (left)
+const lerp=(a,b,u)=>a.clone().lerp(b,u);
+const dirP=(tg,d,r)=>tg.clone().add(d.clone().normalize().multiplyScalar(r));
+// each shot: [t0,t1,name,fn(u)->{p,l,fov,ap,focus?,blur?}]
 const shots=[
- SH_('hero',0.0,3.2, V(25,16,G0+40), V(-1,.75,.12), V(-1,.45,.2), 640,560, 30,.0002),
- SH_('brake',3.2,6.3, RB, V(-1,-.4,.12), V(-1,.3,.22), 105,90, 30,.0012, V(0,2,0)),
- SH_('ebmx',6.3,9.4, CT, V(-1,.7,.04), V(-1,1.0,.1), 122,104, 30,.0010, V(0,0,2)),
- SH_('ti',9.4,12.0, FBK, V(-1,.45,.32), V(-1,.1,.22), 80,68, 30,.0014),
- SH_('bars',12.0,14.7, BAR, V(.3,1,.95), V(-.3,1,.9), 74,64, 30,.0010),
- [14.7,17.3,V(-165,-70,G0+30), V(-165,105,G0+34), V(25,-49,G0+28), V(25,84,G0+30), 32,.0006,'track'],
- SH_('outro',17.3,21.0, V(25,16,G0+40), V(-1,.4,.22), V(-1,.85,.1), 640,780, 30,.0002),
+ [0.0,2.6,'open',u=>{const e=ess(u);const a=.78-.28*e;return {p:dirP(V(25,16,10),V(-Math.cos(a),Math.sin(a),.16),660-70*e),l:V(25,18,14),fov:30,ap:.0002,blur:.004};}],
+ [2.6,4.8,'ebmx_push',u=>{const e=eout(u);return {p:dirP(CX,V(-.62,1,.06),150-58*e),l:CX.clone().add(V(0,0,-1+e)),fov:22,ap:.0016};}],
+ [4.8,6.8,'ebmx_profile',u=>{const e=ess(u);const l=lerp(V(25,40,28.5),V(25,30,25.5),e);return {p:l.clone().add(V(-82,6,3)),l,fov:21,ap:.0014};}],
+ [6.8,8.8,'fins_macro',u=>{const e=ess(u);const p=lerp(V(21.4,64,37),V(23,59.5,34),e);const l=CX.clone().add(V(-1,0,2.5-2.5*e));const d=p.distanceTo(l);
+   return {p,l,fov:30,ap:.0028,focus:d-9+9*eio(clamp((u-.2)/.5))};}],
+ [8.8,10.8,'brake',u=>{const e=eio(u)*.7+u*.3;return {p:dirP(RB,lerp(V(-1,-.45,.14),V(-1,.3,.22),e),104-14*e),l:RB.clone().add(V(0,2*e,0)),fov:28,ap:.0013};}],
+ [10.8,13.0,'motor_fb',u=>{const e=ess(u);const l=lerp(V(17,22,9),V(9,-1,11),e);return {p:l.clone().add(V(-76,14,9)),l,fov:26,ap:.0012};}],
+ [13.0,15.2,'ebmx_right',u=>{const e=eout(u);return {p:dirP(CX,lerp(V(.9,1,.14),V(.75,1,.06),e),150-40*e),l:CX.clone().add(V(0,0,-1)),fov:24,ap:.0013};}],
+ [15.2,17.4,'front_orbit',u=>{const e=ess(u);const a=-.55+1.1*e;return {p:dirP(V(25,40,20),V(Math.sin(a),Math.cos(a),.17),205),l:V(25,40,20),fov:27,ap:.0008};}],
+ [17.4,21.0,'outro',u=>{const e=ess(u);return {p:dirP(V(25,16,12),lerp(V(-1,.42,.2),V(-1,.86,.1),e),600+120*e),l:V(25,16,12),fov:30,ap:.0002,blur:.004};}],
 ];
+const WHIPS=[2.6,8.8,13.0,17.4],WW=.2,WA=.8;          // whip-pan cuts: half-width (s) and peak yaw (rad)
+function yawAt(t){let y=0;for(const w of WHIPS){const d=t-w;if(d>-WW&&d<0)y=WA*Math.pow(1+d/WW,3);else if(d>=0&&d<WW)y=-WA*Math.pow(1-d/WW,3);}return y;}
 function camAt(t){
-  let s=shots.find(s=>t>=s[0]&&t<s[1])||shots[shots.length-1];
-  const u=clamp((t-s[0])/(s[1]-s[0]));const e=s[8]==='hero'||s[8]==='outro'?ess(u):eio(u)*.7+u*.3;
-  const p=s[2].clone().lerp(s[3],e),l=s[4].clone().lerp(s[5],e);
-  return {p,l,fov:s[6],ap:s[7],name:s[8],u,t0:s[0],t1:s[1]};
+  const s=shots.find(s=>t>=s[0]&&t<s[1])||shots[shots.length-1];
+  const u=clamp((t-s[0])/(s[1]-s[0]));const c=s[3](u);c.name=s[2];
+  // whip pan: yaw accelerates into the cut, the next shot arrives still swinging and settles
+  const yaw=yawAt(t);
+  if(yaw){const v=c.l.clone().sub(c.p).applyAxisAngle(V(0,0,1),yaw);c.l=c.p.clone().add(v);}
+  c.whip=Math.abs(yaw)>.002;return c;
 }
 
-/* ---------------- overlay text ---------------- */
-const ov=document.getElementById('ov').getContext('2d');ov.scale(DPR,DPR);
-const SP=s=>s.split('').join(String.fromCharCode(8202));
-function rr(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
-function chip(t,t0,t1,title,sub){
-  if(t<t0||t>t1)return;const a=clamp((t-t0)/.35)*clamp((t1-t)/.3);const g=ov;
-  g.save();g.globalAlpha=a;g.translate(0,(1-eout(clamp((t-t0)/.45)))*18);
-  g.font='700 18px BarlowC';const tw=g.measureText(SP(title)).width;g.font='700 12px BarlowC';const sw=g.measureText(SP(sub)).width;
-  const w=Math.max(tw,sw)+44,x=W/2-w/2,y=742;
-  g.fillStyle='rgba(8,10,18,.72)';g.strokeStyle='rgba(96,165,250,.85)';g.lineWidth=1.2;rr(g,x,y,w,52,14);g.fill();g.stroke();
-  g.fillStyle='#60a5fa';g.beginPath();g.arc(x+17,y+18,4,0,6.283);g.fill();
-  g.fillStyle='#fff';g.font='700 18px BarlowC';g.textBaseline='middle';g.textAlign='left';g.fillText(SP(title),x+30,y+18);
-  g.fillStyle='#9db4e8';g.font='700 12px BarlowC';g.fillText(SP(sub),x+30,y+37);g.restore();
-}
-function overlay(t){
-  const g=ov;g.clearRect(0,0,W,H);
-  // TikTok-style caption (persistent, like the reference)
-  if(t<19.2){g.save();g.font='700 25px DMS';g.textAlign='center';g.textBaseline='middle';
-    g.shadowColor='rgba(0,0,0,.85)';g.shadowBlur=6;g.fillStyle='#fff';g.fillText('Ultra Bee brakes on an E Ride???',W/2,178);g.restore();}
-  chip(t,3.5,6.1,'ULTRA BEE REAR BRAKE','EXZMOTO BRACKET + ROTOR GUARD');
-  chip(t,6.6,9.2,'EBMX X-9000 V3','CONTROLLER SWAP');
-  chip(t,9.7,11.8,'TITANIUM HARDWARE','FOOT BRAKE · PIVOT · ROTOR BOLTS');
-  chip(t,12.3,14.5,'EMX BARS','DIRECT-MOUNT CLAMP');
-  chip(t,15.0,17.1,'17" WHEELS','FRONT + REAR');
-  // end card
-  if(t>18.4){
-    const a=eout(clamp((t-18.4)/.6));g.save();g.globalAlpha=a;g.textAlign='center';g.textBaseline='middle';
-    const y0=720+(1-a)*24;
-    // logo mark: blue disc + bolt
-    g.fillStyle='#2563eb';g.shadowColor='rgba(37,99,235,.9)';g.shadowBlur=22;g.beginPath();g.arc(W/2,y0-78,24,0,6.283);g.fill();g.shadowBlur=0;
-    g.fillStyle='#fff';g.font='30px Bebas';g.fillText('EXZ',W/2,y0-76);
-    g.shadowColor='rgba(0,0,0,.8)';g.shadowBlur=10;g.fillStyle='#fff';g.font='58px Bebas';
-    g.fillText('CUSTOM PARTS',W/2,y0-22);g.fillText('FOR YOUR E RIDE',W/2,y0+30);g.shadowBlur=0;
-    g.font='700 12px BarlowC';const pill=SP('ULTRA BEE BRAKES · EBMX V3 · TITANIUM');const pw=g.measureText(pill).width+34;
-    g.fillStyle='#2563eb';rr(g,W/2-pw/2,y0+64,pw,26,13);g.fill();g.fillStyle='#fff';g.fillText(pill,W/2,y0+78);
-    g.font='700 17px DMS';g.fillStyle='#e6ecff';g.fillText('exzmoto.us',W/2,y0+116);g.restore();
-  }
-  // vignette + film grain-free letterbox fades at cuts
-}
-
-function render(t){
+const ov=document.getElementById('ov').getContext('2d');ov.setTransform(1,0,0,1,0,0);
+const glc=document.getElementById('gl');
+function frame(t){
   const c=camAt(t);
   cam.position.copy(c.p);cam.lookAt(c.l);cam.fov=c.fov;cam.updateProjectionMatrix();
-  const dist=c.p.distanceTo(c.l);
-  bokeh.uniforms.focus.value=dist;bokeh.uniforms.aperture.value=c.ap;bokeh.uniforms.maxblur.value=c.name==='hero'||c.name==='outro'?.004:.012;
-  // gentle neon flicker-free pulse
-  bloom.strength=c.name==='bars'?.02:.14+.02*Math.sin(t*2.4); // chrome bars: keep the EMX print readable
-  comp.render();
-  // dip-to-black at cuts
-  overlay(t);
-  const cutFade=Math.min(...shots.map(s=>Math.min(Math.abs(t-s[0]),Math.abs(t-s[1]))));
-  const k=t<.01?1:clamp(1-cutFade/.12)*.85;
-  if(k>0){ov.save();ov.globalCompositeOperation='source-over';ov.fillStyle=`rgba(0,0,0,${k})`;ov.fillRect(0,0,W,H);ov.restore();}
-  if(t<.5){ov.fillStyle=`rgba(0,0,0,${1-t/.5})`;ov.fillRect(0,0,W,H);}
+  bokeh.uniforms.focus.value=c.focus??c.p.distanceTo(c.l);bokeh.uniforms.aperture.value=c.ap;bokeh.uniforms.maxblur.value=c.blur??.012;
+  bloom.strength=.14+.02*Math.sin(t*2.4);
+  comp.render();return c;
+}
+function render(t){
+  ov.clearRect(0,0,1080,1920);
+  const near=WHIPS.some(w=>Math.abs(t-w)<WW+1/30);
+  if(!near){frame(t);return;}
+  // motion blur for the whip: average sub-frames over a 180-degree shutter; enough of them that each step moves < ~10 px
+  const h=.25/30,sweep=Math.abs(yawAt(t+h)-yawAt(t-h)),hf=2*Math.atan(Math.tan(camAt(t).fov*Math.PI/360)*W/H);
+  const N=Math.max(8,Math.min(40,Math.ceil(sweep/hf*1080/10)));
+  for(let i=0;i<N;i++){frame(t+(i/(N-1)-.5)*2*h);ov.globalAlpha=1/(i+1);ov.drawImage(glc,0,0,1080,1920);}
+  ov.globalAlpha=1;
 }
 window.render=render;
-await document.fonts.load('58px Bebas');await document.fonts.load('700 18px BarlowC');await document.fonts.load('700 25px DMS');
 render(0);window.__ready=true;
 </script></body></html>

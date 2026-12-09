@@ -11,6 +11,7 @@ html,body{width:540px;height:960px;overflow:hidden;background:#000}
 <script type="module">
 import * as THREE from 'three';
 import {buildBike,FRONT_AXLE,REAR_AXLE,GROUND_Z,fork,NanScrub} from './bike.js';
+import {buildSakura} from './sakura.js';
 import {RoomEnvironment} from './lib/RoomEnvironment.js';
 import {EffectComposer} from './lib/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from './lib/addons/postprocessing/RenderPass.js';
@@ -31,26 +32,28 @@ const R=new THREE.WebGLRenderer({canvas:document.getElementById('gl'),antialias:
 R.setPixelRatio(DPR);R.setSize(W,H,false);R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=.85;
 R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
 RectAreaLightUniformsLib.init();
-const S=new THREE.Scene();S.background=new THREE.Color(0x07080c);S.fog=new THREE.Fog(0x07080c,700,1500);
+const S=new THREE.Scene();S.background=new THREE.Color(0x07080c);S.fog=new THREE.Fog(0x07080c,1000,2200);
 const pm=new THREE.PMREMGenerator(R);const env=pm.fromScene(new RoomEnvironment(),.04).texture;S.environment=env;S.environmentIntensity=.55;
 
 /* ---------------- studio ---------------- */
 const G0=GROUND_Z;
 const floorMat=new THREE.MeshLambertMaterial({color:0x16181e});
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),floorMat);floor.position.set(25,0,G0);floor.receiveShadow=true;S.add(floor);
-const wallMat=new THREE.MeshStandardMaterial({color:0x101216,roughness:.85,metalness:0});
-const back=new THREE.Mesh(new THREE.PlaneGeometry(4000,1200),wallMat);back.rotation.y=-Math.PI/2;back.rotation.z=0;back.position.set(190,0,G0+300);
-back.lookAt(0,0,G0+300);S.add(back);
-// neon bars (emissive, bloomed)
+// backdrop: a cherry-blossom (sakura) tree behind the bike on the far (right) side
+const TB=V(205,6,G0);
+const sak=buildSakura({base:TB,seed:11,scale:1.12,trunkLen:96,ground:G0,
+  groundKeep:(x,y)=>x>-5+12*Math.sin(y*.05),                   // petals carpet the floor from under the bike back to the tree
+  fall:{count:420,keep:(x,y)=>x>75}});                           // nothing falls between the camera path and the bike
+S.add(sak.tree,sak.world);console.log('sakura',JSON.stringify(sak.count));
+// night sky: dark navy at the horizon fading to black overhead
+{const g=new THREE.SphereGeometry(1500,32,16);const m=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
+  uniforms:{},vertexShader:'varying vec3 vp;void main(){vp=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:'varying vec3 vp;void main(){float h=clamp(vp.z*2.2+.1,0.,1.);vec3 c=mix(vec3(.035,.045,.085),vec3(.006,.007,.012),h);gl_FragColor=vec4(c,1.);}'});
+ const sky=new THREE.Mesh(g,m);sky.position.set(25,17,G0);S.add(sky);}
+const pinkF=new THREE.PointLight(0xff9cc4,2.4e4,0,2);pinkF.position.set(TB.x-160,TB.y,G0+250);S.add(pinkF);
+const pinkB=new THREE.PointLight(0xffc6dc,3.5e4,0,2);pinkB.position.set(TB.x+140,TB.y-40,G0+380);S.add(pinkB);
 const neonBlue=new THREE.MeshBasicMaterial({color:new THREE.Color(0x3b82f6).multiplyScalar(5.5),toneMapped:false});
 const neonWhite=new THREE.MeshBasicMaterial({color:new THREE.Color(0xdfe9ff).multiplyScalar(2.6),toneMapped:false});
-function bar(mat,w,h,pos,rot=0){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,2.2),mat);m.position.copy(pos);m.lookAt(pos.clone().add(V(-1,0,0)));m.rotateZ(rot);S.add(m);return m;}
-// back wall: vertical blue bars + horizontal white bars
-for(const y of[-170,-95,135,215])bar(neonBlue,3.2,240,V(188,y,G0+120));
-bar(neonWhite,170,3,V(188,-130,G0+250),0);bar(neonWhite,150,3,V(188,175,G0+225),0);
-bar(neonWhite,3,200,V(188,20,G0+100));
-// overhead strips (reflect in chrome)
-for(const x of[-40,90]){const m=new THREE.Mesh(new THREE.BoxGeometry(4,260,2),neonWhite);m.position.set(x,15,G0+330);S.add(m);}
 // side columns on camera side, out of frame mostly, for rim reflections
 for(const y of[-230,260]){const m=new THREE.Mesh(new THREE.BoxGeometry(3,3,260),neonBlue);m.position.set(-160,y,G0+120);S.add(m);}
 // lights
@@ -74,53 +77,29 @@ const bokeh=new BokehPass(S,cam,{focus:200,aperture:.0006,maxblur:.008});comp.ad
 const bloom=new UnrealBloomPass(new THREE.Vector2(W*DPR,H*DPR),.14,.35,1.15);comp.addPass(bloom);
 comp.addPass(new OutputPass());
 
-/* ---------------- shots: clips only, no text (reference-style product reel, EBMX V3 first) ---------------- */
-const CX=V(25,34.6,27.7);                               // centre of the EBMX V3's X face (faces the forks)
-const RB=V(21,-49,6);                                   // Ultra Bee rear caliper (left)
-const lerp=(a,b,u)=>a.clone().lerp(b,u);
-const dirP=(tg,d,r)=>tg.clone().add(d.clone().normalize().multiplyScalar(r));
-// each shot: [t0,t1,name,fn(u)->{p,l,fov,ap,focus?,blur?}]
-const shots=[
- [0.0,2.6,'open',u=>{const e=ess(u);const a=.78-.28*e;return {p:dirP(V(25,16,10),V(-Math.cos(a),Math.sin(a),.16),660-70*e),l:V(25,18,14),fov:30,ap:.0002,blur:.004};}],
- [2.6,4.8,'ebmx_push',u=>{const e=eout(u);return {p:dirP(CX,V(-.62,1,.06),150-58*e),l:CX.clone().add(V(0,0,-1+e)),fov:22,ap:.0016};}],
- [4.8,6.8,'ebmx_profile',u=>{const e=ess(u);const l=lerp(V(25,40,28.5),V(25,30,25.5),e);return {p:l.clone().add(V(-82,6,3)),l,fov:21,ap:.0014};}],
- [6.8,8.8,'fins_macro',u=>{const e=ess(u);const p=lerp(V(21.4,64,37),V(23,59.5,34),e);const l=CX.clone().add(V(-1,0,2.5-2.5*e));const d=p.distanceTo(l);
-   return {p,l,fov:30,ap:.0028,focus:d-9+9*eio(clamp((u-.2)/.5))};}],
- [8.8,10.8,'brake',u=>{const e=eio(u)*.7+u*.3;return {p:dirP(RB,lerp(V(-1,-.45,.14),V(-1,.3,.22),e),104-14*e),l:RB.clone().add(V(0,2*e,0)),fov:28,ap:.0013};}],
- [10.8,13.0,'motor_fb',u=>{const e=ess(u);const l=lerp(V(17,22,9),V(9,-1,11),e);return {p:l.clone().add(V(-76,14,9)),l,fov:26,ap:.0012};}],
- [13.0,15.2,'ebmx_right',u=>{const e=eout(u);return {p:dirP(CX,lerp(V(.9,1,.14),V(.75,1,.06),e),150-40*e),l:CX.clone().add(V(0,0,-1)),fov:24,ap:.0013};}],
- [15.2,17.4,'front_orbit',u=>{const e=ess(u);const a=-.55+1.1*e;return {p:dirP(V(25,40,20),V(Math.sin(a),Math.cos(a),.17),205),l:V(25,40,20),fov:27,ap:.0008};}],
- [17.4,21.0,'outro',u=>{const e=ess(u);return {p:dirP(V(25,16,12),lerp(V(-1,.42,.2),V(-1,.86,.1),e),600+120*e),l:V(25,16,12),fov:30,ap:.0002,blur:.004};}],
-];
-const WHIPS=[2.6,8.8,13.0,17.4],WW=.2,WA=.8;          // whip-pan cuts: half-width (s) and peak yaw (rad)
-function yawAt(t){let y=0;for(const w of WHIPS){const d=t-w;if(d>-WW&&d<0)y=WA*Math.pow(1+d/WW,3);else if(d>=0&&d<WW)y=-WA*Math.pow(1-d/WW,3);}return y;}
+/* ---------------- camera: one continuous partial orbit, front wheel -> around the left side -> rear wheel ---------------- */
+const DUR=21;
+const FH=FRONT_AXLE.clone().add(V(0,0,30)),RH=REAR_AXLE.clone().add(V(0,0,30)),MID=V(25,17.6,50);
+const bez=(a,b,c,u)=>a.clone().multiplyScalar((1-u)*(1-u)).addScaledVector(b,2*u*(1-u)).addScaledVector(c,u*u);
+const Q=new URLSearchParams(location.search),qv=k=>Q.get(k)&&V(...Q.get(k).split(',').map(Number));
 function camAt(t){
-  const s=shots.find(s=>t>=s[0]&&t<s[1])||shots[shots.length-1];
-  const u=clamp((t-s[0])/(s[1]-s[0]));const c=s[3](u);c.name=s[2];
-  // whip pan: yaw accelerates into the cut, the next shot arrives still swinging and settles
-  const yaw=yawAt(t);
-  if(yaw){const v=c.l.clone().sub(c.p).applyAxisAngle(V(0,0,1),yaw);c.l=c.p.clone().add(v);}
-  c.whip=Math.abs(yaw)>.002;return c;
+  if(Q.get('cp'))return {p:qv('cp'),l:qv('cl'),fov:+(Q.get('fov')||34),ap:+(Q.get('ap')||.0016)};
+  const u=clamp(t/DUR),e=.6*ess(u)+.4*u,s=Math.sin(Math.PI*e);
+  const phi=1.2-2.4*e;                       // +: toward the front wheel, -: toward the rear wheel
+  const r=255+110*s,z=8+10*s;
+  const p=V(25-r*Math.cos(phi),17.6+r*Math.sin(phi),z);
+  const l=bez(FH,MID,RH,e);
+  return {p,l,fov:34,ap:.0001};
 }
-
-const ov=document.getElementById('ov').getContext('2d');ov.setTransform(1,0,0,1,0,0);
-const glc=document.getElementById('gl');
-function frame(t){
-  const c=camAt(t);
-  cam.position.copy(c.p);cam.lookAt(c.l);cam.fov=c.fov;cam.updateProjectionMatrix();
-  bokeh.uniforms.focus.value=c.focus??c.p.distanceTo(c.l);bokeh.uniforms.aperture.value=c.ap;bokeh.uniforms.maxblur.value=c.blur??.012;
-  bloom.strength=.14+.02*Math.sin(t*2.4);
-  comp.render();return c;
-}
+const ov=document.getElementById('ov').getContext('2d');
 function render(t){
   ov.clearRect(0,0,1080,1920);
-  const near=WHIPS.some(w=>Math.abs(t-w)<WW+1/30);
-  if(!near){frame(t);return;}
-  // motion blur for the whip: average sub-frames over a 180-degree shutter; enough of them that each step moves < ~10 px
-  const h=.25/30,sweep=Math.abs(yawAt(t+h)-yawAt(t-h)),hf=2*Math.atan(Math.tan(camAt(t).fov*Math.PI/360)*W/H);
-  const N=Math.max(8,Math.min(40,Math.ceil(sweep/hf*1080/10)));
-  for(let i=0;i<N;i++){frame(t+(i/(N-1)-.5)*2*h);ov.globalAlpha=1/(i+1);ov.drawImage(glc,0,0,1080,1920);}
-  ov.globalAlpha=1;
+  const c=camAt(t);
+  cam.position.copy(c.p);cam.lookAt(c.l);cam.fov=c.fov;cam.updateProjectionMatrix();
+  bokeh.uniforms.focus.value=c.p.distanceTo(c.l);bokeh.uniforms.aperture.value=c.ap;bokeh.uniforms.maxblur.value=.014;
+  sak.update(t);
+  bloom.strength=.16+.02*Math.sin(t*2.4);
+  comp.render();
 }
 window.render=render;
 render(0);window.__ready=true;

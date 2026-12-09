@@ -448,6 +448,52 @@ Targets: D1 above 30%, average session above 20 minutes, first purchase within 2
 
 ---
 
+## 18b. RETENTION HOOKS, SAMPLE CONTENT AND LAUNCH MARKETING
+
+### First-session script (minute by minute)
+- **0:00-0:15:** spawn on a glowing treadmill with an arrow; the first 10 seconds of running already show huge gain numbers (fake-fast start, balanced later).
+- **0:15-1:00:** free egg at the nearest pedestal; the first hatch is guaranteed Rare so the reveal feels special. Equip prompt, then a visible Speed jump.
+- **1:00-3:00:** guided practice run on a short Meadow slice with bots; the player is allowed to win the Golden Egg once. Reward chest opens with fanfare.
+- **3:00-10:00:** push to the first Evolve with the progress bar visible; first treadmill upsell (Trial) appears only after the player has felt the Evolve preview.
+- **Session end:** show "Come back in 4 hours for your Daily Egg" with a real timer.
+
+### Daily and weekly loops
+- **Daily reward calendar** (7 days, day 7 gives a guaranteed Epic egg); missed days pause rather than reset.
+- **Daily quests (3):** train X minutes, hatch Y eggs, finish Z runs. Reward Gems and fragments.
+- **Weekly challenge:** win the Golden Egg 3 times; reward an exclusive trail.
+- **Login streak shield:** one free streak save per week; extra saves sold as a product.
+
+### Sample pets (so the config has real examples)
+| Pet | Rarity | Speed x | Ability |
+|---|---|---|---|
+| Pebble Chick | Common | 1.1 | Dash |
+| Sprout Bunny | Common | 1.1 | Glide |
+| Mud Piglet | Uncommon | 1.3 | Magnet |
+| Dune Fennec | Rare | 1.8 | Rocket Hop |
+| Frost Penguin | Rare | 1.8 | Freeze Ray |
+| Ember Fox | Epic | 3 | Dash (long) |
+| Storm Falcon | Legendary | 6 | Glide + Grapple |
+| Lava Golem | Legendary | 6 | Shield Bubble |
+| Neon Lynx | Mythic | 15 | Decoy |
+| Void Drake | Divine | 50 | Revive |
+| Star Phoenix | Celestial | 200 | Egg Sense + Revive |
+| The First Egg | Secret | 1,000 | Unique: summons a mini Golden Egg |
+
+### Launch marketing (build these into the game)
+- **Clip button:** a hotkey that triggers a short cinematic camera on the next Golden Egg change, to make clips look good.
+- **Creator codes:** give small YouTubers and TikTokers their own code that grants players a boost and credits the creator.
+- **Update drumbeat:** announce every update 48 hours ahead with an in-game banner and a social teaser.
+- **Rare-hatch spotlights:** the server banner for Divine+ hatches doubles as free content; players love sharing them.
+- **Seasonal themes:** Halloween, winter and summer mountains, each with a limited pet set; plan these 6 weeks ahead.
+
+### Balance guardrails for fairness
+- Cap how much any paid combat item can add (for example total bonus grip from passes limited to +40%).
+- Matchmaking-lite: where server population allows, bucket players by Evolve range so beginners do not face max-stat players every round.
+- Reward consolation: every finisher gets progress, so losing still feels like gaining.
+- Monitor win rate by spend tier; if payers win more than about 1.5x the expected share, retune.
+
+---
+
 ## 19. DELIVERABLES REQUIRED FROM YOU
 
 For each phase:

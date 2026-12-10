@@ -1,0 +1,3616 @@
+<?xml version="1.0" encoding="utf-8"?>
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Meta name="ExplicitAutoJoints">true</Meta>
+	<Item class="Workspace" referent="RBX28">
+		<Properties>
+			<string name="Name">Workspace</string>
+			<bool name="StreamingEnabled">false</bool>
+		</Properties>
+	</Item>
+	<Item class="Lighting" referent="RBX29">
+		<Properties>
+			<string name="Name">Lighting</string>
+			<token name="Technology">4</token>
+		</Properties>
+	</Item>
+	<Item class="ReplicatedStorage" referent="RBX30">
+		<Properties>
+			<string name="Name">ReplicatedStorage</string>
+		</Properties>
+		<Item class="Folder" referent="RBX1">
+			<Properties>
+				<string name="Name">Shared</string>
+			</Properties>
+			<Item class="ModuleScript" referent="RBX2">
+				<Properties>
+					<string name="Name">CarPhysics</string>
+					<ProtectedString name="Source"><![CDATA[-- CarPhysics.lua
+-- Arcade vehicle model. One instance drives one car model.
+-- Used by the owning player's client (smooth, no input lag) and by the server for cop AI.
+--
+-- The chassis hovers over the road on 4 raycasts, is aligned to the road surface, and we
+-- directly set its velocity each frame from forward speed / lateral slip / steering.
+-- This is far more stable than a wheel-constraint car and gives tunable "arcade" handling.
+
+local CarPhysics = {}
+CarPhysics.__index = CarPhysics
+
+function CarPhysics.new(model, stats)
+	local self = setmetatable({}, CarPhysics)
+	local chassis = model.PrimaryPart
+	self.model = model
+	self.chassis = chassis
+	self.stats = stats
+	self.align = chassis:FindFirstChild("Align")
+	self.hover = model:GetAttribute("Hover") or 1.6
+	self.halfW = model:GetAttribute("HalfW") or 3
+	self.halfL = model:GetAttribute("HalfL") or 5.5
+
+	local look = chassis.CFrame.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	self.heading = flat.Magnitude > 0.01 and flat.Unit or Vector3.new(0, 0, -1)
+	self.steer = 0
+	self.nitro = stats.nitro or 0
+	self.nitroOn = false
+	self.grounded = false
+	self.normal = Vector3.yAxis
+	self.drifting = false
+	self.slip = 0
+	self.speed = 0
+	self.fwd = 0
+
+	local p = RaycastParams.new()
+	p.FilterType = Enum.RaycastFilterType.Exclude
+	p.FilterDescendantsInstances = { model }
+	p.CollisionGroup = "CarRay"
+	self.rayParams = p
+	return self
+end
+
+function CarPhysics:AddNitro(amount)
+	self.nitro = math.min(self.stats.nitro, self.nitro + amount)
+end
+
+function CarPhysics:SetStats(stats)
+	self.stats = stats
+	self.nitro = math.min(self.nitro, stats.nitro or 0)
+end
+
+local function flatten(v)
+	return Vector3.new(v.X, 0, v.Z)
+end
+
+-- input = { throttle = -1..1, steer = -1..1 (right positive), handbrake = bool, nitro = bool }
+function CarPhysics:Step(dt, input)
+	local chassis = self.chassis
+	if not chassis or not chassis.Parent then
+		return
+	end
+	dt = math.min(dt, 1 / 20)
+	local s = self.stats
+	local cf = chassis.CFrame
+	local hover = self.hover
+
+	-- 1. Ground probe: four corner rays straight down
+	local hw, hl = self.halfW, self.halfL
+	local o = {
+		cf:PointToWorldSpace(Vector3.new(-hw, 0, -hl)),
+		cf:PointToWorldSpace(Vector3.new(hw, 0, -hl)),
+		cf:PointToWorldSpace(Vector3.new(-hw, 0, hl)),
+		cf:PointToWorldSpace(Vector3.new(hw, 0, hl)),
+	}
+	local hitPos, hitCount, distSum = {}, 0, 0
+	for i = 1, 4 do
+		local r = workspace:Raycast(o[i], Vector3.new(0, -hover * 3, 0), self.rayParams)
+		if r then
+			hitPos[i] = r.Position
+			hitCount += 1
+			distSum += (o[i].Y - r.Position.Y)
+		end
+	end
+	local dist = hitCount > 0 and (distSum / hitCount) or math.huge
+	local grounded = hitCount >= 3 and dist < hover * 1.75
+	if hitCount == 4 then
+		local n = (hitPos[2] - hitPos[3]):Cross(hitPos[1] - hitPos[4])
+		if n.Magnitude > 0.001 then
+			n = n.Unit
+			if n.Y < 0 then n = -n end
+			self.normal = self.normal:Lerp(n, math.min(1, dt * 14)).Unit
+		end
+	elseif not grounded then
+		self.normal = self.normal:Lerp(Vector3.yAxis, math.min(1, dt * 3)).Unit
+	end
+	self.grounded = grounded
+
+	-- 2. Frame vectors
+	local up = self.normal
+	local heading = self.heading
+	local fwdVec = (heading - up * heading:Dot(up))
+	fwdVec = fwdVec.Magnitude > 0.001 and fwdVec.Unit or heading
+	local rightVec = fwdVec:Cross(up)
+
+	local v = chassis.AssemblyLinearVelocity
+	local vPlane = v - up * v:Dot(up)
+	local f = vPlane:Dot(fwdVec)
+	local l = vPlane:Dot(rightVec)
+	local speedAbs = math.abs(f)
+
+	-- 3. Nitro
+	local t = input.throttle or 0
+	local nitroOn = input.nitro and self.nitro > 0 and f > 8 and grounded
+	self.nitroOn = nitroOn and true or false
+	if nitroOn then
+		self.nitro = math.max(0, self.nitro - dt)
+	else
+		self.nitro = math.min(s.nitro, self.nitro + dt * (s.nitroRegen or 0.1))
+	end
+	local top = s.top
+	local maxSp = top * (nitroOn and 1.38 or 1)
+
+	-- 4. Steering (heading rotation)
+	self.steer = self.steer + ((input.steer or 0) - self.steer) * math.min(1, dt * 9)
+	local yawRate = self.steer * s.turn * math.clamp(speedAbs / 22, 0, 1) / (1 + (speedAbs / top) * 1.35)
+	if f < 0 then yawRate = -yawRate end
+	if input.handbrake then yawRate = yawRate * 1.55 end
+	if not grounded then yawRate = yawRate * 0.3 end
+	self.heading = CFrame.Angles(0, -yawRate * dt, 0):VectorToWorldSpace(heading)
+
+	if grounded then
+		-- 5. Longitudinal
+		if t > 0.05 then
+			if f < -1 then
+				f += s.brake * dt * t
+			else
+				f += s.accel * t * (nitroOn and 2.3 or 1) * math.clamp(1 - f / maxSp, 0.02, 1) * dt
+			end
+		elseif t < -0.05 then
+			if f > 1 then
+				f -= s.brake * dt * (-t)
+			else
+				f -= s.accel * 0.6 * (-t) * math.clamp(1 + f / (top * 0.35), 0.02, 1) * dt
+			end
+		else
+			local d = (7 + speedAbs * 0.16) * dt
+			f = f > 0 and math.max(0, f - d) or math.min(0, f + d)
+		end
+		if input.handbrake then
+			local d = s.brake * 0.4 * dt
+			f = f > 0 and math.max(0, f - d) or math.min(0, f + d)
+		end
+		if f > maxSp then
+			f -= 80 * dt
+		end
+
+		-- 6. Lateral grip (low grip = drift)
+		local grip = s.grip
+		if input.handbrake then
+			grip *= 0.17
+		elseif math.abs(self.steer) > 0.55 and speedAbs > top * 0.6 then
+			grip *= 0.7
+		end
+		l *= math.exp(-grip * dt)
+
+		-- 7. Hover spring + apply
+		local err = hover - dist
+		local vn = math.clamp(err * 16, -55, 42)
+		chassis.AssemblyLinearVelocity = fwdVec * f + rightVec * l + up * vn
+		if self.align then
+			self.align.CFrame = CFrame.fromMatrix(Vector3.zero, rightVec, up, -fwdVec)
+		end
+	else
+		-- Airborne: keep ballistic velocity, face the direction of travel
+		local flatV = flatten(v)
+		local dir = v.Magnitude > 20 and v.Unit or self.heading
+		if flatV.Magnitude < 8 then
+			dir = Vector3.new(self.heading.X, math.clamp(dir.Y, -0.5, 0.5), self.heading.Z).Unit
+		end
+		if self.align then
+			self.align.CFrame = CFrame.lookAt(Vector3.zero, dir, Vector3.yAxis)
+		end
+		-- keep our heading synced with the visual direction so landings feel right
+		local fl = flatten(dir)
+		if fl.Magnitude > 0.2 then
+			self.heading = fl.Unit
+		end
+	end
+
+	self.fwd = f
+	self.speed = v.Magnitude
+	self.slip = math.abs(l)
+	self.drifting = grounded and math.abs(l) > 20 and speedAbs > 50
+end
+
+function CarPhysics:Destroy()
+	self.model = nil
+	self.chassis = nil
+end
+
+return CarPhysics
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX3">
+				<Properties>
+					<string name="Name">Config</string>
+					<ProtectedString name="Source"><![CDATA[-- Config.lua  (ReplicatedStorage.Shared.Config)
+-- Every tunable number in the game lives here: cars, upgrades, prices, products.
+-- All cars are ORIGINAL fictional designs (no real brands).
+
+local Config = {}
+
+Config.GameName = "Nitro Streets"
+Config.StartCash = 3000
+
+-- In Roblox Studio, items with id = 0 can be "bought" for free so you can test the flow.
+-- Live servers always require a real id and a real Robux purchase.
+Config.TestPurchasesInStudio = true
+
+-- Optional: put a looping engine sound asset here, e.g. "rbxassetid://123456". Empty = silent.
+Config.EngineSoundId = ""
+
+---------------------------------------------------------------------
+-- Legend (rebirth): resets cash + upgrades, keeps cars + cosmetics, gives permanent bonus.
+---------------------------------------------------------------------
+Config.MaxLegend = 50
+Config.LegendBonusPerLevel = 0.25 -- +25% cash per Legend level
+Config.LegendBaseCost = 120000
+Config.LegendGrowth = 2.4
+function Config.LegendCost(level)
+	return math.floor(Config.LegendBaseCost * Config.LegendGrowth ^ level)
+end
+
+-- What each Legend level unlocks (shown in the Legend tab and enforced by car.legend)
+Config.LegendUnlocks = {
+	[1] = "Falcon RS (sports car) in the dealership, +1 nitro tank",
+	[2] = "Bonus +25% cash, Escape rewards x1.1",
+	[3] = "Apex Zero (supercar) in the dealership",
+	[4] = "Heat decays 15% faster",
+	[5] = "Exclusive Legend paint colors",
+	[6] = "Solaris (hypercar) in the dealership",
+	[8] = "Escape rewards x1.25",
+	[10] = "Spectre (exclusive) in the dealership",
+	[15] = "Neon Legend crown over your car",
+	[25] = "Golden everything",
+	[50] = "Street Legend title",
+}
+
+---------------------------------------------------------------------
+-- Paint colors (free) + Legend colors
+---------------------------------------------------------------------
+Config.Paints = {
+	{ name = "Racing Red", color = Color3.fromRGB(214, 40, 52), legend = 0 },
+	{ name = "Ocean Blue", color = Color3.fromRGB(32, 110, 230), legend = 0 },
+	{ name = "Lime Rush", color = Color3.fromRGB(120, 220, 40), legend = 0 },
+	{ name = "Sunset Orange", color = Color3.fromRGB(255, 120, 20), legend = 0 },
+	{ name = "Midnight", color = Color3.fromRGB(24, 26, 36), legend = 0 },
+	{ name = "Pearl White", color = Color3.fromRGB(235, 238, 245), legend = 0 },
+	{ name = "Hot Pink", color = Color3.fromRGB(255, 60, 160), legend = 0 },
+	{ name = "Gunmetal", color = Color3.fromRGB(88, 94, 108), legend = 0 },
+	{ name = "Gold Rush", color = Color3.fromRGB(255, 196, 46), legend = 5 },
+	{ name = "Toxic Purple", color = Color3.fromRGB(150, 70, 255), legend = 5 },
+}
+
+---------------------------------------------------------------------
+-- Cars. Speeds are in studs/second (HUD shows MPH = studs * 0.625).
+---------------------------------------------------------------------
+Config.Cars = {
+	{
+		id = "commuter", name = "Commuter", class = "Starter", price = 0, legend = 0,
+		top = 150, accel = 48, brake = 150, turn = 2.3, grip = 7, nitro = 3,
+		color = Color3.fromRGB(190, 200, 212),
+		body = { type = "sedan", wid = 6.4, h = 1.9, len = 14, wr = 1.2, wb = 8.6, cabLen = 7, cabH = 3.1, cabZ = 1.2 },
+	},
+	{
+		id = "hauler", name = "Hauler", class = "Starter", price = 0, legend = 0,
+		top = 135, accel = 42, brake = 140, turn = 2.0, grip = 7, nitro = 3,
+		color = Color3.fromRGB(214, 150, 40),
+		body = { type = "truck", wid = 7.2, h = 2.3, len = 17, wr = 1.5, wb = 10.5, cabLen = 5.5, cabH = 3.5, cabZ = -3.6 },
+	},
+	{
+		id = "pixie", name = "Pixie", class = "Compact", price = 6500, legend = 0,
+		top = 172, accel = 58, brake = 150, turn = 2.5, grip = 7.5, nitro = 3.2,
+		color = Color3.fromRGB(255, 120, 190),
+		body = { type = "sedan", wid = 5.8, h = 1.8, len = 11.5, wr = 1.1, wb = 7.2, cabLen = 6.4, cabH = 3.1, cabZ = 0.6 },
+	},
+	{
+		id = "bruiser", name = "Bruiser", class = "Muscle", price = 24000, legend = 0,
+		top = 215, accel = 72, brake = 160, turn = 2.2, grip = 6, nitro = 3.5,
+		color = Color3.fromRGB(230, 70, 30),
+		body = { type = "muscle", wid = 7.0, h = 1.9, len = 15.5, wr = 1.25, wb = 9.4, cabLen = 6, cabH = 3.0, cabZ = 2.2, stripe = true },
+	},
+	{
+		id = "falcon", name = "Falcon RS", class = "Sports", price = 62000, legend = 1,
+		top = 258, accel = 90, brake = 175, turn = 2.5, grip = 8, nitro = 4,
+		color = Color3.fromRGB(30, 130, 240),
+		body = { type = "sports", wid = 6.8, h = 1.6, len = 14.5, wr = 1.2, wb = 9, cabLen = 6, cabH = 2.9, cabZ = 1.0, spoiler = true },
+	},
+	{
+		id = "apex", name = "Apex Zero", class = "Super", price = 160000, legend = 3,
+		top = 308, accel = 112, brake = 190, turn = 2.6, grip = 8.5, nitro = 4.5,
+		color = Color3.fromRGB(250, 200, 20),
+		body = { type = "super", wid = 7.2, h = 1.5, len = 15, wr = 1.2, wb = 9.2, cabLen = 5.5, cabH = 2.8, cabZ = 0.8, spoiler = true, neon = Color3.fromRGB(0, 220, 255) },
+	},
+	{
+		id = "solaris", name = "Solaris", class = "Hyper", price = 420000, legend = 6,
+		top = 348, accel = 138, brake = 205, turn = 2.7, grip = 9, nitro = 5,
+		color = Color3.fromRGB(250, 250, 255),
+		body = { type = "super", wid = 7.4, h = 1.4, len = 15.6, wr = 1.2, wb = 9.6, cabLen = 5.2, cabH = 2.8, cabZ = 0.6, spoiler = true, neon = Color3.fromRGB(255, 60, 200) },
+	},
+	{
+		id = "spectre", name = "Spectre", class = "Exclusive", price = 1500000, legend = 10,
+		robuxProduct = "Car_Spectre",
+		top = 375, accel = 155, brake = 215, turn = 2.8, grip = 9.5, nitro = 6,
+		color = Color3.fromRGB(18, 18, 26),
+		body = { type = "super", wid = 7.6, h = 1.4, len = 16, wr = 1.25, wb = 10, cabLen = 5.2, cabH = 2.8, cabZ = 0.6, spoiler = true, neon = Color3.fromRGB(150, 70, 255), underglow = true },
+	},
+}
+Config.CarById = {}
+for _, c in ipairs(Config.Cars) do
+	Config.CarById[c.id] = c
+end
+
+-- Police car definition (not purchasable). Stats are scaled by Heat at spawn time.
+Config.PoliceCar = {
+	id = "police", name = "Patrol", class = "Police", price = 0, legend = 0,
+	top = 190, accel = 66, brake = 170, turn = 2.5, grip = 7.5, nitro = 0,
+	color = Color3.fromRGB(16, 18, 26),
+	body = { type = "sedan", wid = 6.6, h = 1.9, len = 14.5, wr = 1.2, wb = 9, cabLen = 7, cabH = 3.1, cabZ = 1.0, police = true },
+}
+
+---------------------------------------------------------------------
+-- Upgrades (per car, 5 levels each)
+---------------------------------------------------------------------
+Config.MaxUpgrade = 5
+Config.UpgradeKinds = {
+	engine = { name = "Engine", desc = "+7% top speed & acceleration per level" },
+	tires = { name = "Tires", desc = "+8% grip, +4% steering per level" },
+	nitro = { name = "Nitro Tank", desc = "+20% nitro capacity per level" },
+}
+function Config.UpgradeCost(car, kind, level)
+	local base = math.max(900, car.price * 0.09)
+	if kind == "nitro" then
+		base = base * 0.8
+	end
+	return math.floor(base * (level + 1))
+end
+
+function Config.ComputeStats(car, up, nitroMasterPass)
+	up = up or {}
+	local e, t, n = up.engine or 0, up.tires or 0, up.nitro or 0
+	return {
+		top = car.top * (1 + 0.07 * e),
+		accel = car.accel * (1 + 0.07 * e),
+		brake = car.brake or 150,
+		turn = car.turn * (1 + 0.04 * t),
+		grip = car.grip * (1 + 0.08 * t),
+		nitro = car.nitro * (1 + 0.2 * n) * (nitroMasterPass and 1.3 or 1),
+		nitroRegen = 0.12,
+	}
+end
+
+---------------------------------------------------------------------
+-- Heat / police
+---------------------------------------------------------------------
+Config.Heat = {
+	StarThresholds = { 10, 30, 50, 70, 90 }, -- heat points needed for stars 1..5
+	MaxCopsByStars = { 2, 3, 5, 7, 9 },
+	SpeedingThreshold = 105,   -- studs/s (about 65 mph)
+	SeeDistance = 95,
+	GainPerSecondSeen = 13,
+	RamGain = 20,
+	CameraGain = 32,
+	SpeedCameraLimit = 130,
+	EscapeSeconds = 14,        -- stay unseen this long to escape
+	BustDistance = 18,
+	BustSpeed = 32,
+	BustSeconds = 2.5,
+	EscapeBase = 420,          -- escape reward = base * stars^1.5 * (1 + chaseSeconds/45)
+	FineMaxFraction = 0.10,
+}
+
+---------------------------------------------------------------------
+-- Monetization. Create these in the Creator Dashboard and paste the numeric ids here.
+-- id = 0 means "not set up yet" (the shop shows it, Studio can test it, live servers hide it).
+---------------------------------------------------------------------
+Config.Passes = {
+	DoubleCash = { id = 0, name = "2x Cash", price = 499, desc = "Permanent double cash from everything you do." },
+	VIP = { id = 0, name = "VIP", price = 699, desc = "x1.25 cash, VIP gold name tag, exclusive paint." },
+	NitroMaster = { id = 0, name = "Nitro Master", price = 349, desc = "+30% nitro capacity on every car." },
+	GarageKing = { id = 0, name = "Escape Artist", price = 449, desc = "Escape rewards x1.5 and heat decays 25% faster." },
+}
+
+Config.Products = {
+	Cash15 = { id = 0, name = "Cash Pack S", price = 49, kind = "cash", minutes = 15, floor = 6000, desc = "About 15 minutes of income." },
+	Cash60 = { id = 0, name = "Cash Pack M", price = 149, kind = "cash", minutes = 60, floor = 28000, desc = "About 1 hour of income." },
+	Cash240 = { id = 0, name = "Cash Pack L", price = 499, kind = "cash", minutes = 240, floor = 120000, desc = "About 4 hours of income." },
+	Boost30 = { id = 0, name = "2x Cash Boost (30 min)", price = 79, kind = "boost", minutes = 30, desc = "Double cash for 30 minutes (stacks)." },
+	Boost120 = { id = 0, name = "2x Cash Boost (2 hr)", price = 199, kind = "boost", minutes = 120, desc = "Double cash for 2 hours (stacks)." },
+	HeatReducer = { id = 0, name = "Lose The Cops", price = 49, kind = "heat", desc = "Instantly clear all heat and cops." },
+	Car_Spectre = { id = 0, name = "Spectre (Exclusive)", price = 1499, kind = "car", carId = "spectre", desc = "The ultimate hypercar. Skip the grind." },
+}
+Config.ProductOrder = { "Cash15", "Cash60", "Cash240", "Boost30", "Boost120", "HeatReducer", "Car_Spectre" }
+Config.PassOrder = { "DoubleCash", "VIP", "NitroMaster", "GarageKing" }
+
+function Config.CashMultiplier(legend, hasDouble, hasVip, boostActive)
+	local m = 1 + Config.LegendBonusPerLevel * (legend or 0)
+	if hasDouble then m = m * 2 end
+	if hasVip then m = m * 1.25 end
+	if boostActive then m = m * 2 end
+	return m
+end
+
+---------------------------------------------------------------------
+-- Jobs (delivery runs)
+---------------------------------------------------------------------
+Config.Jobs = {
+	MinDistance = 380,
+	BaseReward = 160,
+	PerStud = 1.15,
+	HotMultiplier = 2.6,
+	HotChance = 0.35,
+	HotStartHeat = 32,
+	CompleteRadius = 20,
+}
+
+return Config
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX4">
+				<Properties>
+					<string name="Name">Net</string>
+					<ProtectedString name="Source"><![CDATA[-- Net.lua: creates (server) and fetches (client) all remotes.
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Net = {}
+
+local NAMES = {
+	Events = { "Notify", "Banner", "StateChanged" },
+	Functions = { "Action" },
+}
+
+if RunService:IsServer() then
+	local folder = ReplicatedStorage:FindFirstChild("Remotes")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "Remotes"
+		folder.Parent = ReplicatedStorage
+		for _, n in ipairs(NAMES.Events) do
+			local e = Instance.new("RemoteEvent")
+			e.Name = n
+			e.Parent = folder
+		end
+		for _, n in ipairs(NAMES.Functions) do
+			local f = Instance.new("RemoteFunction")
+			f.Name = n
+			f.Parent = folder
+		end
+	end
+	function Net.Get(name)
+		return folder:WaitForChild(name)
+	end
+else
+	function Net.Get(name)
+		return ReplicatedStorage:WaitForChild("Remotes"):WaitForChild(name)
+	end
+end
+
+return Net
+]]></ProtectedString>
+				</Properties>
+			</Item>
+		</Item>
+	</Item>
+	<Item class="ServerScriptService" referent="RBX31">
+		<Properties>
+			<string name="Name">ServerScriptService</string>
+		</Properties>
+		<Item class="Folder" referent="RBX5">
+			<Properties>
+				<string name="Name">Server</string>
+			</Properties>
+			<Item class="ModuleScript" referent="RBX6">
+				<Properties>
+					<string name="Name">Actions</string>
+					<ProtectedString name="Source"><![CDATA[-- Actions.lua: tiny RPC router for the single RemoteFunction "Action".
+local Actions = {}
+local handlers = {}
+local lastCall = {}
+
+function Actions.Register(name, fn)
+	handlers[name] = fn
+end
+
+function Actions.Handle(player, name, ...)
+	if type(name) ~= "string" then
+		return nil
+	end
+	local h = handlers[name]
+	if not h then
+		return nil
+	end
+	-- simple per-player rate limit (0.12s per action name)
+	if name ~= "GetState" then
+		local key = tostring(player.UserId) .. name
+		local now = os.clock()
+		if lastCall[key] and now - lastCall[key] < 0.12 then
+			return { ok = false, err = "Slow down" }
+		end
+		lastCall[key] = now
+	end
+	local ok, res = pcall(h, player, ...)
+	if not ok then
+		warn("[NitroStreets] action " .. name .. " failed: " .. tostring(res))
+		return { ok = false, err = "Server error" }
+	end
+	return res
+end
+
+return Actions
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX7">
+				<Properties>
+					<string name="Name">ActivityService</string>
+					<ProtectedString name="Source"><![CDATA[-- ActivityService.lua: ways to earn: delivery jobs, drift score, airtime.
+-- Rewards are computed on the SERVER from the car's observed physics state.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Net = require(Shared:WaitForChild("Net"))
+
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local Economy = require(script.Parent:WaitForChild("EconomyService"))
+local WorldGen = require(script.Parent:WaitForChild("WorldGen"))
+local HeatService = require(script.Parent:WaitForChild("HeatService"))
+
+local Notify = Net.Get("Notify")
+local J = Config.Jobs
+
+local ActivityService = {}
+local garage
+local function G()
+	if not garage then garage = require(script.Parent:WaitForChild("GarageService")) end
+	return garage
+end
+
+local jobs = {}
+local act = {}
+
+local function newJob(player, from)
+	local pos
+	for _ = 1, 12 do
+		local c = WorldGen.RandomIntersection()
+		if (c - from).Magnitude > J.MinDistance then pos = c break end
+	end
+	pos = pos or WorldGen.RandomIntersection()
+	local dist = (pos - from).Magnitude
+	local hot = math.random() < J.HotChance
+	local reward = J.BaseReward + dist * J.PerStud
+	if hot then reward *= J.HotMultiplier end
+	local time = hot and (dist / 105 + 20) or (dist / 80 + 28)
+	jobs[player] = { pos = pos, hot = hot, reward = math.floor(reward), expires = workspace:GetServerTimeNow() + time }
+	player:SetAttribute("JobPos", Vector3.new(pos.X, 0, pos.Z))
+	player:SetAttribute("JobHot", hot)
+	player:SetAttribute("JobReward", math.floor(reward))
+	player:SetAttribute("JobExpires", jobs[player].expires)
+	if hot then
+		HeatService.AddHeat(player, J.HotStartHeat)
+		Notify:FireClient(player, "banner", "HOT DELIVERY", "Cops are on you. Pays x" .. J.HotMultiplier)
+	end
+end
+
+function ActivityService.Init()
+	Players.PlayerRemoving:Connect(function(p)
+		jobs[p] = nil
+		act[p] = nil
+	end)
+
+	task.spawn(function()
+		while true do
+			task.wait(0.25)
+			local now = workspace:GetServerTimeNow()
+			for _, player in ipairs(Players:GetPlayers()) do
+				local d = DataService.Get(player)
+				local car = G().GetCar(player)
+				if d and car and car.PrimaryPart then
+					d.stats.playSeconds += 0.25
+					local ch = car.PrimaryPart
+					local seat = car:FindFirstChild("DriverSeat")
+					local seated = seat and seat.Occupant ~= nil
+
+					-- JOB
+					local job = jobs[player]
+					if not job then
+						if seated then newJob(player, ch.Position) end
+					else
+						local flat = Vector3.new(ch.Position.X - job.pos.X, 0, ch.Position.Z - job.pos.Z).Magnitude
+						if flat < J.CompleteRadius and seated then
+							d.stats.jobs += 1
+							local amt = Economy.Pay(player, job.reward, job.hot and "HOT DELIVERY" or "DELIVERY")
+							jobs[player] = nil
+							newJob(player, ch.Position)
+						elseif now > job.expires then
+							Notify:FireClient(player, "banner", "DELIVERY FAILED", "Time ran out")
+							jobs[player] = nil
+							newJob(player, ch.Position)
+						end
+					end
+
+					-- DRIFT + AIR
+					local a = act[player]
+					if not a then
+						a = { drift = 0, driftEnd = 0, air = 0, airT = 0 }
+						act[player] = a
+					end
+					local v = ch.AssemblyLinearVelocity
+					local cf = ch.CFrame
+					local lat = math.abs(v:Dot(cf.RightVector))
+					local speed = v.Magnitude
+					local drifting = seated and lat > 22 and speed > 55
+					if drifting then
+						a.drift += 0.25 * (lat * 0.9 + speed * 0.12) * 0.5
+						a.driftEnd = 0
+					else
+						a.driftEnd += 0.25
+						if a.drift > 0 and a.driftEnd >= 0.75 then
+							if a.drift >= 25 then
+								d.stats.bestDrift = math.max(d.stats.bestDrift, a.drift)
+								Economy.Pay(player, a.drift, "DRIFT")
+							end
+							a.drift = 0
+						end
+					end
+					player:SetAttribute("DriftScore", math.floor(a.drift))
+
+					local res = workspace:Raycast(ch.Position, Vector3.new(0, -9, 0), (function()
+						local p = RaycastParams.new()
+						p.FilterType = Enum.RaycastFilterType.Exclude
+						p.FilterDescendantsInstances = { car }
+						p.CollisionGroup = "CarRay"
+						return p
+					end)())
+					if not res and seated then
+						a.airT += 0.25
+					else
+						if a.airT >= 0.8 then
+							local bonus = a.airT * 240 + speed * 0.4
+							d.stats.bestAir = math.max(d.stats.bestAir, a.airT)
+							Economy.Pay(player, bonus, string.format("AIRTIME %.1fs", a.airT))
+						end
+						a.airT = 0
+					end
+				end
+			end
+		end
+	end)
+end
+
+return ActivityService
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX8">
+				<Properties>
+					<string name="Name">AntiExploitService</string>
+					<ProtectedString name="Source"><![CDATA[-- AntiExploitService.lua: server-side sanity checks. The client simulates its own car for smooth
+-- feel, so the server watches speed/position and resets cheaters. Cash is never client-authored.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local WorldGen = require(script.Parent:WaitForChild("WorldGen"))
+
+local AntiExploitService = {}
+local strikes = {}
+
+function AntiExploitService.Init()
+	local Garage = require(script.Parent:WaitForChild("GarageService"))
+	task.spawn(function()
+		while true do
+			task.wait(1)
+			for _, player in ipairs(Players:GetPlayers()) do
+				local car = Garage.GetCar(player)
+				if car and car.PrimaryPart then
+					local ch = car.PrimaryPart
+					local top = car:GetAttribute("Top") or 200
+					local v = ch.AssemblyLinearVelocity
+					local horizontal = Vector3.new(v.X, 0, v.Z).Magnitude
+					local pos = ch.Position
+					local bad = horizontal > top * 1.9 + 40
+						or math.abs(pos.X) > WorldGen.EXTENT + 80
+						or math.abs(pos.Z) > WorldGen.EXTENT + 80
+						or pos.Y < -30
+					if bad then
+						strikes[player] = (strikes[player] or 0) + 1
+						if strikes[player] >= 2 then
+							strikes[player] = 0
+							local p, dir = WorldGen.NearestRoadPoint(Vector3.new(
+								math.clamp(pos.X, -WorldGen.EXTENT, WorldGen.EXTENT), 0,
+								math.clamp(pos.Z, -WorldGen.EXTENT, WorldGen.EXTENT)))
+							Garage.SpawnCar(player, p, dir, true)
+						end
+					else
+						strikes[player] = 0
+					end
+				end
+			end
+		end
+	end)
+	Players.PlayerRemoving:Connect(function(p) strikes[p] = nil end)
+end
+
+return AntiExploitService
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX9">
+				<Properties>
+					<string name="Name">CarBuilder</string>
+					<ProtectedString name="Source"><![CDATA[-- CarBuilder.lua
+-- Builds a drivable car Model from parts (no external assets needed).
+-- Forward is -Z. Chassis is the PrimaryPart. Wheels hang on Welds so clients can spin/steer them.
+
+local CollectionService = game:GetService("CollectionService")
+
+local CarBuilder = {}
+
+local GLASS = Color3.fromRGB(70, 95, 120)
+local BLACK = Color3.fromRGB(14, 14, 18)
+
+local function newPart(model, chassis, name, size, localCF, color, material)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.Color = color
+	p.Material = material or Enum.Material.SmoothPlastic
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Massless = true
+	p.CFrame = chassis.CFrame * localCF
+	p.Parent = model
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = chassis
+	w.Part1 = p
+	w.Parent = p
+	return p
+end
+
+local function glow(p, color, range, brightness)
+	local l = Instance.new("PointLight")
+	l.Color = color
+	l.Range = range
+	l.Brightness = brightness
+	l.Shadows = false
+	l.Parent = p
+	return l
+end
+
+local function addWheel(model, chassis, name, offset, radius, thick, front)
+	local wheel = Instance.new("Part")
+	wheel.Name = name
+	wheel.Shape = Enum.PartType.Cylinder
+	wheel.Size = Vector3.new(thick, radius * 2, radius * 2) -- cylinder axis = X
+	wheel.Color = BLACK
+	wheel.Material = Enum.Material.SmoothPlastic
+	wheel.CanCollide = false
+	wheel.CanQuery = false
+	wheel.CanTouch = false
+	wheel.Massless = true
+	wheel.CFrame = chassis.CFrame * CFrame.new(offset)
+	wheel.Parent = model
+
+	local weld = Instance.new("Weld")
+	weld.Name = "WheelWeld_" .. name
+	weld.Part0 = chassis
+	weld.Part1 = wheel
+	weld.C0 = CFrame.new(offset)
+	weld:SetAttribute("Offset", offset)
+	weld:SetAttribute("Front", front)
+	weld:SetAttribute("Radius", radius)
+	weld.Parent = wheel
+
+	local rim = Instance.new("Part")
+	rim.Name = name .. "Rim"
+	rim.Shape = Enum.PartType.Cylinder
+	rim.Size = Vector3.new(thick + 0.08, radius * 1.25, radius * 1.25)
+	rim.Color = Color3.fromRGB(190, 195, 205)
+	rim.Material = Enum.Material.Metal
+	rim.Reflectance = 0.2
+	rim.CanCollide = false
+	rim.CanQuery = false
+	rim.CanTouch = false
+	rim.Massless = true
+	rim.CFrame = wheel.CFrame
+	rim.Parent = model
+	local rw = Instance.new("WeldConstraint")
+	rw.Part0 = wheel
+	rw.Part1 = rim
+	rw.Parent = rim
+
+	-- tire smoke for rear wheels
+	if not front then
+		local a = Instance.new("Attachment")
+		a.Position = Vector3.new(0, -radius * 0.7, 0)
+		a.Parent = wheel
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "Smoke"
+		pe.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		pe.Color = ColorSequence.new(Color3.fromRGB(220, 220, 225))
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 1) })
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2.5), NumberSequenceKeypoint.new(1, 8) })
+		pe.Lifetime = NumberRange.new(0.5, 1.1)
+		pe.Speed = NumberRange.new(2, 6)
+		pe.Rate = 0
+		pe.Enabled = false
+		pe.Rotation = NumberRange.new(0, 360)
+		pe.Parent = a
+	end
+	return wheel
+end
+
+-- opts: color (Color3), stats (table), ownerId (number), police (bool)
+function CarBuilder.Build(def, opts)
+	opts = opts or {}
+	local b = def.body
+	local paint = opts.color or def.color
+	local model = Instance.new("Model")
+	model.Name = "Car"
+
+	local chassis = Instance.new("Part")
+	chassis.Name = "Chassis"
+	chassis.Size = Vector3.new(b.wid, b.h, b.len)
+	chassis.Color = paint
+	chassis.Material = Enum.Material.SmoothPlastic
+	chassis.Reflectance = 0.12
+	chassis.TopSurface = Enum.SurfaceType.Smooth
+	chassis.BottomSurface = Enum.SurfaceType.Smooth
+	chassis.CFrame = CFrame.new(0, 0, 0)
+	chassis.CustomPhysicalProperties = PhysicalProperties.new(0.6, 0, 0, 100, 100)
+	chassis.CanCollide = true
+	chassis.Parent = model
+	model.PrimaryPart = chassis
+
+	local hh = b.h / 2
+	local cabY = hh + b.cabH / 2
+
+	-- Cabin (glass) + roof + sloped front/rear panes
+	if b.type == "truck" then
+		-- cab at the front, open bed at the back
+		newPart(model, chassis, "Cabin", Vector3.new(b.wid * 0.9, b.cabH, b.cabLen), CFrame.new(0, cabY, b.cabZ), GLASS, Enum.Material.Glass).Transparency = 0.45
+		newPart(model, chassis, "Roof", Vector3.new(b.wid * 0.94, 0.3, b.cabLen + 0.6), CFrame.new(0, hh + b.cabH + 0.1, b.cabZ), paint)
+		local bedZ = b.cabZ + b.cabLen / 2 + 0.5 + (b.len / 2 - (b.cabZ + b.cabLen / 2 + 0.5)) / 2
+		local bedLen = b.len / 2 - (b.cabZ + b.cabLen / 2 + 0.5)
+		newPart(model, chassis, "BedFloor", Vector3.new(b.wid * 0.96, 0.3, bedLen), CFrame.new(0, hh + 0.15, bedZ), paint)
+		newPart(model, chassis, "BedL", Vector3.new(0.35, 1.8, bedLen), CFrame.new(-b.wid * 0.48, hh + 1.0, bedZ), paint)
+		newPart(model, chassis, "BedR", Vector3.new(0.35, 1.8, bedLen), CFrame.new(b.wid * 0.48, hh + 1.0, bedZ), paint)
+		newPart(model, chassis, "Tailgate", Vector3.new(b.wid * 0.96, 1.8, 0.35), CFrame.new(0, hh + 1.0, b.len / 2 - 0.2), paint)
+		newPart(model, chassis, "BedFront", Vector3.new(b.wid * 0.96, 2.2, 0.35), CFrame.new(0, hh + 1.2, b.cabZ + b.cabLen / 2 + 0.6), paint)
+		-- windshield
+		local lp = b.cabH * 2
+		local p1 = newPart(model, chassis, "Windshield", Vector3.new(b.wid * 0.86, 0.2, lp * 0.9), CFrame.new(0, cabY, b.cabZ - b.cabLen / 2 - 0.866 * b.cabH * 0.9) * CFrame.Angles(math.rad(-30), 0, 0), GLASS, Enum.Material.Glass)
+		p1.Transparency = 0.4
+	else
+		local cabinCF = CFrame.new(0, cabY, b.cabZ)
+		local cab = newPart(model, chassis, "Cabin", Vector3.new(b.wid * 0.88, b.cabH, b.cabLen), cabinCF, GLASS, Enum.Material.Glass)
+		cab.Transparency = 0.42
+		newPart(model, chassis, "Roof", Vector3.new(b.wid * 0.92, 0.3, b.cabLen + 0.4), CFrame.new(0, hh + b.cabH + 0.1, b.cabZ), paint)
+		local lp = b.cabH * 2
+		local front = newPart(model, chassis, "Windshield", Vector3.new(b.wid * 0.86, 0.2, lp), CFrame.new(0, cabY, b.cabZ - b.cabLen / 2 - 0.866 * b.cabH) * CFrame.Angles(math.rad(-30), 0, 0), GLASS, Enum.Material.Glass)
+		front.Transparency = 0.4
+		local rear = newPart(model, chassis, "RearGlass", Vector3.new(b.wid * 0.86, 0.2, lp), CFrame.new(0, cabY, b.cabZ + b.cabLen / 2 + 0.866 * b.cabH) * CFrame.Angles(math.rad(30), 0, 0), GLASS, Enum.Material.Glass)
+		rear.Transparency = 0.4
+		-- hood scoop / trunk detail
+		newPart(model, chassis, "Hood", Vector3.new(b.wid * 0.9, 0.18, b.len * 0.28), CFrame.new(0, hh + 0.1, -b.len * 0.32), paint)
+	end
+
+	-- Side skirts (give the body some depth)
+	newPart(model, chassis, "SkirtL", Vector3.new(0.3, 0.5, b.len * 0.55), CFrame.new(-b.wid / 2 - 0.1, -hh + 0.3, 0), BLACK)
+	newPart(model, chassis, "SkirtR", Vector3.new(0.3, 0.5, b.len * 0.55), CFrame.new(b.wid / 2 + 0.1, -hh + 0.3, 0), BLACK)
+	-- bumpers
+	newPart(model, chassis, "BumperF", Vector3.new(b.wid + 0.2, 0.7, 0.6), CFrame.new(0, -hh + 0.5, -b.len / 2 - 0.2), BLACK)
+	newPart(model, chassis, "BumperR", Vector3.new(b.wid + 0.2, 0.7, 0.6), CFrame.new(0, -hh + 0.5, b.len / 2 + 0.2), BLACK)
+
+	-- Racing stripe
+	if b.stripe then
+		newPart(model, chassis, "Stripe", Vector3.new(1.3, 0.12, b.len * 0.98), CFrame.new(0, hh + 0.12, 0), Color3.fromRGB(245, 245, 250))
+	end
+
+	-- Spoiler
+	if b.spoiler then
+		local sy = hh + 1.5
+		newPart(model, chassis, "SpoilerPostL", Vector3.new(0.35, 1.5, 0.5), CFrame.new(-b.wid * 0.3, hh + 0.75, b.len / 2 - 0.6), BLACK)
+		newPart(model, chassis, "SpoilerPostR", Vector3.new(0.35, 1.5, 0.5), CFrame.new(b.wid * 0.3, hh + 0.75, b.len / 2 - 0.6), BLACK)
+		newPart(model, chassis, "Wing", Vector3.new(b.wid * 0.98, 0.3, 2.2), CFrame.new(0, sy, b.len / 2 - 0.6), BLACK)
+	end
+
+	-- Neon trim / underglow
+	if b.neon then
+		local n1 = newPart(model, chassis, "TrimL", Vector3.new(0.18, 0.18, b.len * 0.9), CFrame.new(-b.wid / 2 - 0.15, 0, 0), b.neon, Enum.Material.Neon)
+		local n2 = newPart(model, chassis, "TrimR", Vector3.new(0.18, 0.18, b.len * 0.9), CFrame.new(b.wid / 2 + 0.15, 0, 0), b.neon, Enum.Material.Neon)
+		n1.CanQuery, n2.CanQuery = false, false
+		if b.underglow then
+			local ug = newPart(model, chassis, "Underglow", Vector3.new(b.wid * 0.8, 0.1, b.len * 0.8), CFrame.new(0, -hh - 0.2, 0), b.neon, Enum.Material.Neon)
+			ug.Transparency = 0.3
+			glow(ug, b.neon, 22, 2.5)
+		end
+	end
+
+	-- Head & tail lights
+	for _, sx in ipairs({ -1, 1 }) do
+		local hl = newPart(model, chassis, "Headlight", Vector3.new(1.5, 0.7, 0.3), CFrame.new(sx * b.wid * 0.3, hh * 0.2, -b.len / 2 - 0.1), Color3.fromRGB(255, 244, 214), Enum.Material.Neon)
+		local sp = Instance.new("SpotLight")
+		sp.Face = Enum.NormalId.Front
+		sp.Range = 70
+		sp.Angle = 75
+		sp.Brightness = 2.4
+		sp.Shadows = false
+		sp.Color = Color3.fromRGB(255, 244, 220)
+		sp.Parent = hl
+		local tl = newPart(model, chassis, "Taillight", Vector3.new(1.5, 0.5, 0.3), CFrame.new(sx * b.wid * 0.32, hh * 0.25, b.len / 2 + 0.1), Color3.fromRGB(255, 30, 40), Enum.Material.Neon)
+		glow(tl, Color3.fromRGB(255, 30, 40), 9, 1)
+	end
+
+	-- Police livery
+	if b.police or opts.police then
+		model:SetAttribute("Police", true)
+		newPart(model, chassis, "DoorStripeL", Vector3.new(0.12, 0.9, b.len * 0.38), CFrame.new(-b.wid / 2 - 0.02, 0.15, 0.6), Color3.fromRGB(240, 240, 245))
+		newPart(model, chassis, "DoorStripeR", Vector3.new(0.12, 0.9, b.len * 0.38), CFrame.new(b.wid / 2 + 0.02, 0.15, 0.6), Color3.fromRGB(240, 240, 245))
+		local barY = hh + b.cabH + 0.55
+		local red = newPart(model, chassis, "SirenRed", Vector3.new(b.wid * 0.38, 0.5, 0.9), CFrame.new(-b.wid * 0.22, barY, b.cabZ), Color3.fromRGB(255, 20, 30), Enum.Material.Neon)
+		local blue = newPart(model, chassis, "SirenBlue", Vector3.new(b.wid * 0.38, 0.5, 0.9), CFrame.new(b.wid * 0.22, barY, b.cabZ), Color3.fromRGB(20, 80, 255), Enum.Material.Neon)
+		local rl = glow(red, Color3.fromRGB(255, 20, 30), 50, 4)
+		local bl = glow(blue, Color3.fromRGB(20, 80, 255), 50, 4)
+		rl.Name, bl.Name = "SirenLight", "SirenLight"
+		red:SetAttribute("Siren", true)
+		blue:SetAttribute("Siren", true)
+	end
+
+	-- Wheels
+	local wr = b.wr
+	local thick = math.max(0.9, wr * 0.75)
+	local wx = b.wid / 2 + thick / 2 - 0.45
+	local wy = -0.15 * b.h
+	local wz = b.wb / 2
+	addWheel(model, chassis, "FL", Vector3.new(-wx, wy, -wz), wr, thick, true)
+	addWheel(model, chassis, "FR", Vector3.new(wx, wy, -wz), wr, thick, true)
+	addWheel(model, chassis, "RL", Vector3.new(-wx, wy, wz), wr, thick, false)
+	addWheel(model, chassis, "RR", Vector3.new(wx, wy, wz), wr, thick, false)
+
+	-- Nitro flame emitters (exhaust)
+	for _, sx in ipairs({ -1, 1 }) do
+		local a = Instance.new("Attachment")
+		a.Name = "Exhaust"
+		a.CFrame = CFrame.new(sx * b.wid * 0.25, -hh + 0.5, b.len / 2 + 0.5) * CFrame.Angles(0, math.rad(0), 0)
+		a.Parent = chassis
+		local fire = Instance.new("ParticleEmitter")
+		fire.Name = "NitroFlame"
+		fire.Texture = "rbxasset://textures/particles/fire_main.dds"
+		fire.LightEmission = 1
+		fire.Color = ColorSequence.new(Color3.fromRGB(120, 200, 255), Color3.fromRGB(255, 120, 40))
+		fire.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2.4), NumberSequenceKeypoint.new(1, 0) })
+		fire.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
+		fire.Lifetime = NumberRange.new(0.25, 0.45)
+		fire.Speed = NumberRange.new(18, 28)
+		fire.EmissionDirection = Enum.NormalId.Back
+		fire.Rate = 0
+		fire.Enabled = false
+		fire.Parent = a
+	end
+
+	-- Driver seat
+	local seat = Instance.new("VehicleSeat")
+	seat.Name = "DriverSeat"
+	seat.Size = Vector3.new(2.2, 0.8, 2.2)
+	seat.Transparency = 1
+	seat.CanCollide = false
+	seat.CanQuery = false
+	seat.CanTouch = false
+	seat.Massless = true
+	seat.MaxSpeed = 0
+	seat.Torque = 0
+	seat.TurnSpeed = 0
+	seat.CFrame = chassis.CFrame * CFrame.new(0, hh - 0.9, b.cabZ)
+	seat.Parent = model
+	local sw = Instance.new("WeldConstraint")
+	sw.Part0 = chassis
+	sw.Part1 = seat
+	sw.Parent = seat
+
+	-- Orientation aligner (driven by CarPhysics)
+	local att = Instance.new("Attachment")
+	att.Name = "AlignAtt"
+	att.Parent = chassis
+	local align = Instance.new("AlignOrientation")
+	align.Name = "Align"
+	align.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	align.Attachment0 = att
+	align.RigidityEnabled = false
+	align.MaxTorque = math.huge
+	align.MaxAngularVelocity = math.huge
+	align.Responsiveness = 28
+	align.CFrame = CFrame.new()
+	align.Parent = chassis
+
+	-- Engine sound (optional)
+	local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+	if Config.EngineSoundId ~= "" then
+		local snd = Instance.new("Sound")
+		snd.Name = "Engine"
+		snd.SoundId = Config.EngineSoundId
+		snd.Looped = true
+		snd.Volume = 0.5
+		snd.RollOffMaxDistance = 220
+		snd.Parent = chassis
+		snd:Play()
+	end
+
+	-- Attributes the client reads
+	local stats = opts.stats
+	model:SetAttribute("CarId", def.id)
+	model:SetAttribute("Hover", wr + 0.15 * b.h)
+	model:SetAttribute("HalfW", b.wid / 2 * 0.9)
+	model:SetAttribute("HalfL", b.len / 2 * 0.8)
+	model:SetAttribute("WheelR", wr)
+	if stats then
+		model:SetAttribute("Top", stats.top)
+		model:SetAttribute("Accel", stats.accel)
+		model:SetAttribute("Brake", stats.brake)
+		model:SetAttribute("Turn", stats.turn)
+		model:SetAttribute("Grip", stats.grip)
+		model:SetAttribute("NitroMax", stats.nitro)
+	end
+	if opts.ownerId then
+		model:SetAttribute("OwnerUserId", opts.ownerId)
+	end
+	CollectionService:AddTag(model, "Car")
+
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.CollisionGroup = "Cars"
+		end
+	end
+	return model
+end
+
+return CarBuilder
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX10">
+				<Properties>
+					<string name="Name">DataService</string>
+					<ProtectedString name="Source"><![CDATA[-- DataService.lua: profile load/save with autosave. Falls back to memory if DataStores are unavailable
+-- (e.g. Studio with "Enable Studio Access to API Services" turned off).
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+
+local DataService = {}
+local cache = {}
+local store
+DataService.Persistent = false
+
+local function defaults()
+	return {
+		version = 1,
+		cash = Config.StartCash,
+		cars = { commuter = true, hauler = true },
+		equipped = "commuter",
+		upgrades = {},
+		paintIndex = 1,
+		legend = 0,
+		boostUntil = 0,
+		receipts = {},
+		purchasedPasses = {},
+		stats = { escapes = 0, busts = 0, lifetime = 0, playSeconds = 0, jobs = 0, bestAir = 0, bestDrift = 0, topSpeed = 0 },
+	}
+end
+
+local function merge(dst, src)
+	for k, v in pairs(src) do
+		if dst[k] == nil then
+			dst[k] = v
+		elseif type(v) == "table" and type(dst[k]) == "table" and k ~= "cars" and k ~= "receipts" and k ~= "upgrades" and k ~= "purchasedPasses" then
+			merge(dst[k], v)
+		end
+	end
+	return dst
+end
+
+function DataService.Init()
+	local ok, s = pcall(function()
+		return DataStoreService:GetDataStore("NitroStreets_v1")
+	end)
+	if ok then
+		store = s
+	end
+	task.spawn(function()
+		while true do
+			task.wait(60)
+			for _, p in ipairs(Players:GetPlayers()) do
+				DataService.Save(p)
+			end
+		end
+	end)
+	Players.PlayerRemoving:Connect(function(p)
+		DataService.Save(p)
+		cache[p] = nil
+	end)
+	game:BindToClose(function()
+		if RunService:IsStudio() then
+			task.wait(0.5)
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			DataService.Save(p)
+		end
+	end)
+end
+
+function DataService.Load(player)
+	local data = defaults()
+	if store then
+		local ok, result = pcall(function()
+			return store:GetAsync("P_" .. player.UserId)
+		end)
+		if ok then
+			DataService.Persistent = true
+			if result then
+				data = merge(result, defaults())
+			end
+		else
+			warn("[NitroStreets] DataStore load failed (progress will not save this session): " .. tostring(result))
+		end
+	end
+	cache[player] = data
+	return data
+end
+
+function DataService.Get(player)
+	return cache[player]
+end
+
+function DataService.Save(player)
+	local data = cache[player]
+	if not data or not store or not DataService.Persistent then
+		return true -- nothing to persist; treat as success so purchases still grant in memory
+	end
+	local ok, err = pcall(function()
+		store:SetAsync("P_" .. player.UserId, data)
+	end)
+	if not ok then
+		warn("[NitroStreets] save failed for " .. player.Name .. ": " .. tostring(err))
+	end
+	return ok
+end
+
+return DataService
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX11">
+				<Properties>
+					<string name="Name">EconomyService</string>
+					<ProtectedString name="Source"><![CDATA[-- EconomyService.lua: all cash goes through here so multipliers/boosts/passes are applied once.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Net = require(Shared:WaitForChild("Net"))
+local DataService = require(script.Parent:WaitForChild("DataService"))
+
+local Economy = {}
+local Notify = Net.Get("Notify")
+
+function Economy.Sync(player)
+	local d = DataService.Get(player)
+	if not d then return end
+	player:SetAttribute("Cash", d.cash)
+	player:SetAttribute("Legend", d.legend)
+	player:SetAttribute("Equipped", d.equipped)
+	player:SetAttribute("BoostUntil", d.boostUntil)
+	Net.Get("StateChanged"):FireClient(player)
+end
+
+function Economy.Multiplier(player)
+	local d = DataService.Get(player)
+	if not d then return 1 end
+	local boost = d.boostUntil > os.time()
+	return Config.CashMultiplier(d.legend, player:GetAttribute("Pass_DoubleCash"), player:GetAttribute("Pass_VIP"), boost)
+end
+
+-- base amount is multiplied by the player's cash multiplier
+function Economy.Pay(player, base, label, noMultiplier)
+	local d = DataService.Get(player)
+	if not d or base <= 0 then return 0 end
+	local amt = math.floor(base * (noMultiplier and 1 or Economy.Multiplier(player)) + 0.5)
+	d.cash += amt
+	d.stats.lifetime += amt
+	Economy.Sync(player)
+	Notify:FireClient(player, "cash", label or "", amt)
+	return amt
+end
+
+function Economy.Spend(player, cost)
+	local d = DataService.Get(player)
+	if not d or cost < 0 or d.cash < cost then
+		return false
+	end
+	d.cash -= cost
+	Economy.Sync(player)
+	return true
+end
+
+-- Rolling income estimate (cash per minute) used to scale cash packs so they stay relevant.
+function Economy.IncomePerMinute(player)
+	local d = DataService.Get(player)
+	if not d then return 0 end
+	local minutes = math.max(10, d.stats.playSeconds / 60)
+	return d.stats.lifetime / minutes
+end
+
+return Economy
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX12">
+				<Properties>
+					<string name="Name">GarageService</string>
+					<ProtectedString name="Source"><![CDATA[-- GarageService.lua: owns each player's car model, buying, equipping, upgrades, paint, Legend (rebirth).
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Net = require(Shared:WaitForChild("Net"))
+
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local Economy = require(script.Parent:WaitForChild("EconomyService"))
+local CarBuilder = require(script.Parent:WaitForChild("CarBuilder"))
+local WorldGen = require(script.Parent:WaitForChild("WorldGen"))
+local Actions = require(script.Parent:WaitForChild("Actions"))
+
+local Notify = Net.Get("Notify")
+
+local GarageService = {}
+local cars = {} -- [player] = model
+
+function GarageService.GetCar(player)
+	local m = cars[player]
+	if m and m.Parent then
+		return m
+	end
+	return nil
+end
+
+local function paintColor(data)
+	local p = Config.Paints[data.paintIndex] or Config.Paints[1]
+	return p.color
+end
+
+local function statsFor(player, data, def)
+	return Config.ComputeStats(def, data.upgrades[def.id], player:GetAttribute("Pass_NitroMaster"))
+end
+
+function GarageService.RefreshStats(player)
+	local m = GarageService.GetCar(player)
+	local data = DataService.Get(player)
+	if not m or not data then return end
+	local def = Config.CarById[m:GetAttribute("CarId")]
+	if not def then return end
+	local s = statsFor(player, data, def)
+	m:SetAttribute("Top", s.top)
+	m:SetAttribute("Accel", s.accel)
+	m:SetAttribute("Brake", s.brake)
+	m:SetAttribute("Turn", s.turn)
+	m:SetAttribute("Grip", s.grip)
+	m:SetAttribute("NitroMax", s.nitro)
+end
+
+local function getHumanoid(player)
+	local ch = player.Character
+	return ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+end
+
+function GarageService.RemoveCar(player)
+	local m = cars[player]
+	if m then
+		m:Destroy()
+	end
+	cars[player] = nil
+end
+
+-- cf: where to place (position on road); seat: put the player in the car
+function GarageService.SpawnCar(player, pos, dir, seat)
+	local data = DataService.Get(player)
+	if not data then return end
+	GarageService.RemoveCar(player)
+	local def = Config.CarById[data.equipped] or Config.CarById.commuter
+	local model = CarBuilder.Build(def, {
+		color = paintColor(data),
+		stats = statsFor(player, data, def),
+		ownerId = player.UserId,
+	})
+	model.Name = "Car_" .. player.UserId
+	pos = pos or WorldGen.SpawnCFrame.Position
+	dir = dir or Vector3.new(0, 0, -1)
+	local hover = model:GetAttribute("Hover")
+	local p = Vector3.new(pos.X, hover + 1.0, pos.Z)
+	model:PivotTo(CFrame.lookAt(p, p + Vector3.new(dir.X, 0, dir.Z)))
+	model.Parent = workspace:FindFirstChild("Cars") or workspace
+	cars[player] = model
+	pcall(function()
+		model.PrimaryPart:SetNetworkOwner(player)
+	end)
+	if seat then
+		local hum = getHumanoid(player)
+		local seatPart = model:FindFirstChild("DriverSeat")
+		if hum and seatPart then
+			task.defer(function()
+				if seatPart.Parent then
+					seatPart:Sit(hum)
+				end
+			end)
+		end
+	end
+	return model
+end
+
+local function state(player)
+	local d = DataService.Get(player)
+	if not d then return { ok = false } end
+	return {
+		ok = true,
+		cash = d.cash,
+		cars = d.cars,
+		equipped = d.equipped,
+		upgrades = d.upgrades,
+		paintIndex = d.paintIndex,
+		legend = d.legend,
+		legendCost = Config.LegendCost(d.legend),
+		boostUntil = d.boostUntil,
+		now = os.time(),
+		stats = d.stats,
+		persistent = DataService.Persistent,
+		studio = game:GetService("RunService"):IsStudio(),
+		incomePerMinute = Economy.IncomePerMinute(player),
+	}
+end
+GarageService.State = state
+
+function GarageService.Init()
+	Actions.Register("GetState", function(player)
+		return state(player)
+	end)
+
+	Actions.Register("Buy", function(player, carId)
+		local d = DataService.Get(player)
+		local def = Config.CarById[carId]
+		if not d or not def then return { ok = false, err = "Unknown car" } end
+		if d.cars[carId] then return { ok = false, err = "Already owned" } end
+		if d.legend < def.legend then return { ok = false, err = "Requires Legend " .. def.legend } end
+		if not Economy.Spend(player, def.price) then return { ok = false, err = "Not enough cash" } end
+		d.cars[carId] = true
+		d.equipped = carId
+		Economy.Sync(player)
+		GarageService.SpawnCar(player, GarageService.CarPosition(player), GarageService.CarDir(player), true)
+		Notify:FireClient(player, "banner", "NEW CAR", def.name)
+		return { ok = true }
+	end)
+
+	Actions.Register("Equip", function(player, carId)
+		local d = DataService.Get(player)
+		if not d or not d.cars[carId] then return { ok = false, err = "Not owned" } end
+		d.equipped = carId
+		Economy.Sync(player)
+		GarageService.SpawnCar(player, GarageService.CarPosition(player), GarageService.CarDir(player), true)
+		return { ok = true }
+	end)
+
+	Actions.Register("Upgrade", function(player, carId, kind)
+		local d = DataService.Get(player)
+		local def = Config.CarById[carId]
+		if not d or not def or not d.cars[carId] or not Config.UpgradeKinds[kind] then return { ok = false, err = "Invalid" } end
+		d.upgrades[carId] = d.upgrades[carId] or {}
+		local lvl = d.upgrades[carId][kind] or 0
+		if lvl >= Config.MaxUpgrade then return { ok = false, err = "Maxed" } end
+		if not Economy.Spend(player, Config.UpgradeCost(def, kind, lvl)) then return { ok = false, err = "Not enough cash" } end
+		d.upgrades[carId][kind] = lvl + 1
+		Economy.Sync(player)
+		GarageService.RefreshStats(player)
+		return { ok = true }
+	end)
+
+	Actions.Register("Paint", function(player, idx)
+		local d = DataService.Get(player)
+		local p = Config.Paints[idx]
+		if not d or not p then return { ok = false } end
+		if p.legend > d.legend then return { ok = false, err = "Requires Legend " .. p.legend } end
+		d.paintIndex = idx
+		local m = GarageService.GetCar(player)
+		if m then
+			for _, n in ipairs({ "Chassis", "Roof", "Hood", "BedFloor", "BedL", "BedR", "Tailgate", "BedFront" }) do
+				local part = m:FindFirstChild(n)
+				if part then part.Color = p.color end
+			end
+		end
+		return { ok = true }
+	end)
+
+	Actions.Register("Legend", function(player)
+		local d = DataService.Get(player)
+		if not d then return { ok = false } end
+		if d.legend >= Config.MaxLegend then return { ok = false, err = "Max Legend" } end
+		local cost = Config.LegendCost(d.legend)
+		if d.cash < cost then return { ok = false, err = "Need $" .. cost } end
+		d.legend += 1
+		d.cash = Config.StartCash
+		d.upgrades = {}
+		Economy.Sync(player)
+		GarageService.RefreshStats(player)
+		Notify:FireClient(player, "banner", "LEGEND " .. d.legend, Config.LegendUnlocks[d.legend] or "Permanent cash bonus increased!")
+		return { ok = true }
+	end)
+
+	Actions.Register("ExitCar", function(player)
+		local hum = getHumanoid(player)
+		if hum and hum.SeatPart then
+			hum.Sit = false
+			hum.Jump = true
+		end
+		return { ok = true }
+	end)
+
+	Actions.Register("EnterCar", function(player)
+		local hum, root = getHumanoid(player)
+		local m = GarageService.GetCar(player)
+		if not hum or not root or not m then return { ok = false } end
+		if (m.PrimaryPart.Position - root.Position).Magnitude > 45 then return { ok = false, err = "Too far from your car" } end
+		local seat = m:FindFirstChild("DriverSeat")
+		if seat then seat:Sit(hum) end
+		return { ok = true }
+	end)
+
+	Actions.Register("ResetCar", function(player)
+		local m = GarageService.GetCar(player)
+		local hum, root = getHumanoid(player)
+		local origin = (m and m.PrimaryPart.Position) or (root and root.Position) or Vector3.zero
+		local pos, dir = WorldGen.NearestRoadPoint(origin)
+		GarageService.SpawnCar(player, pos, dir, true)
+		return { ok = true }
+	end)
+
+	local function onChar(player, char)
+		-- put every character part in the Characters collision group (no body-blocking, ray-transparent)
+		local function setGroup(d)
+			if d:IsA("BasePart") then d.CollisionGroup = "Characters" end
+		end
+		for _, d in ipairs(char:GetDescendants()) do setGroup(d) end
+		char.DescendantAdded:Connect(setGroup)
+		local hum = char:WaitForChild("Humanoid", 10)
+		if hum then
+			hum.Died:Connect(function() end)
+		end
+		task.wait(0.6)
+		if player.Parent and DataService.Get(player) then
+			local pos, dir
+			pos, dir = WorldGen.SpawnCFrame.Position, Vector3.new(0, 0, -1)
+			GarageService.SpawnCar(player, pos, dir, true)
+		end
+	end
+
+	Players.PlayerAdded:Connect(function(player)
+		player.CharacterAdded:Connect(function(c) onChar(player, c) end)
+	end)
+	for _, p in ipairs(Players:GetPlayers()) do
+		p.CharacterAdded:Connect(function(c) onChar(p, c) end)
+	end
+	Players.PlayerRemoving:Connect(function(player)
+		GarageService.RemoveCar(player)
+	end)
+end
+
+function GarageService.CarPosition(player)
+	local m = GarageService.GetCar(player)
+	if m and m.PrimaryPart then
+		return m.PrimaryPart.Position
+	end
+	return WorldGen.SpawnCFrame.Position
+end
+
+function GarageService.CarDir(player)
+	local m = GarageService.GetCar(player)
+	if m and m.PrimaryPart then
+		local l = m.PrimaryPart.CFrame.LookVector
+		return Vector3.new(l.X, 0, l.Z)
+	end
+	return Vector3.new(0, 0, -1)
+end
+
+return GarageService
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX13">
+				<Properties>
+					<string name="Name">HeatService</string>
+					<ProtectedString name="Source"><![CDATA[-- HeatService.lua: wanted level, spotting, speed cameras, BUSTED and ESCAPED.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Net = require(Shared:WaitForChild("Net"))
+
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local Economy = require(script.Parent:WaitForChild("EconomyService"))
+local PoliceService = require(script.Parent:WaitForChild("PoliceService"))
+local WorldGen = require(script.Parent:WaitForChild("WorldGen"))
+local Actions = require(script.Parent:WaitForChild("Actions"))
+
+local Notify = Net.Get("Notify")
+local H = Config.Heat
+
+local HeatService = {}
+local st = {} -- per player state
+local garage
+
+local function G()
+	if not garage then
+		garage = require(script.Parent:WaitForChild("GarageService"))
+	end
+	return garage
+end
+
+local function starsFor(points)
+	local s = 0
+	for i, th in ipairs(H.StarThresholds) do
+		if points >= th then s = i end
+	end
+	return s
+end
+
+local function publish(player, s)
+	player:SetAttribute("HeatPoints", math.floor(s.points))
+	player:SetAttribute("HeatStars", s.stars)
+	player:SetAttribute("Unseen", s.unseen)
+	player:SetAttribute("Bust", s.bust)
+end
+
+local function get(player)
+	if not st[player] then
+		st[player] = { points = 0, stars = 0, unseen = 0, bust = 0, chaseTime = 0, camCooldown = {} }
+	end
+	return st[player]
+end
+
+function HeatService.AddHeat(player, amount)
+	local s = get(player)
+	local before = s.stars
+	s.points = math.clamp(s.points + amount, 0, 100)
+	s.stars = starsFor(s.points)
+	s.unseen = 0
+	if before == 0 and s.stars > 0 then
+		Notify:FireClient(player, "banner", "WANTED", "Cops are after you! Lose them to cash out.")
+	end
+	publish(player, s)
+end
+
+function HeatService.Clear(player)
+	local s = get(player)
+	s.points, s.stars, s.unseen, s.bust, s.chaseTime = 0, 0, 0, 0, 0
+	PoliceService.Release(player)
+	publish(player, s)
+end
+
+local function escaped(player, s)
+	local d = DataService.Get(player)
+	if not d then return end
+	local stars = math.max(1, s.stars)
+	local reward = H.EscapeBase * stars ^ 1.5 * (1 + s.chaseTime / 45)
+	if d.legend >= 8 then reward *= 1.25 elseif d.legend >= 2 then reward *= 1.1 end
+	if player:GetAttribute("Pass_GarageKing") then reward *= 1.5 end
+	d.stats.escapes += 1
+	local amt = Economy.Pay(player, reward, "ESCAPED")
+	Notify:FireClient(player, "banner", "ESCAPED!", "+$" .. amt)
+	HeatService.Clear(player)
+end
+
+local function busted(player, s)
+	local d = DataService.Get(player)
+	if not d then return end
+	local fine = math.min(math.floor(d.cash * H.FineMaxFraction), 1500 + 700 * math.max(1, s.stars))
+	d.cash = math.max(0, d.cash - fine)
+	d.stats.busts += 1
+	Economy.Sync(player)
+	Notify:FireClient(player, "banner", "BUSTED", "Fined $" .. fine)
+	HeatService.Clear(player)
+	-- send them back to a safe road spot
+	local car = G().GetCar(player)
+	local pos, dir = WorldGen.NearestRoadPoint(WorldGen.RandomIntersection())
+	G().SpawnCar(player, pos, dir, true)
+end
+
+local function hasLOS(cop, target)
+	local a = cop.chassis.Position + Vector3.new(0, 2, 0)
+	local b = target.Position + Vector3.new(0, 2, 0)
+	return workspace:Raycast(a, b - a, cop.phys.rayParams) == nil
+end
+
+function HeatService.Init()
+	PoliceService.OnRam = function(player, cop)
+		local s = get(player)
+		if cop.mode == "roam" then
+			cop.mode = "chase"
+			cop.target = player
+		end
+		HeatService.AddHeat(player, H.RamGain)
+	end
+
+	Actions.Register("HeatReducer", function(player)
+		HeatService.Clear(player)
+		return { ok = true }
+	end)
+
+	Players.PlayerRemoving:Connect(function(p)
+		PoliceService.Release(p)
+		st[p] = nil
+	end)
+
+	local acc = 0
+	local spawnTimer = {}
+	game:GetService("RunService").Heartbeat:Connect(function(dt)
+		acc += dt
+		if acc < 0.2 then return end
+		local step = acc
+		acc = 0
+		for _, player in ipairs(Players:GetPlayers()) do
+			local d = DataService.Get(player)
+			local car = G().GetCar(player)
+			if d and car and car.PrimaryPart then
+				local s = get(player)
+				local ch = car.PrimaryPart
+				local vel = ch.AssemblyLinearVelocity
+				local speed = vel.Magnitude
+				local seated = car:FindFirstChild("DriverSeat") and car.DriverSeat.Occupant ~= nil
+				d.stats.topSpeed = math.max(d.stats.topSpeed, speed)
+
+				local seen, speeding = false, speed > H.SpeedingThreshold
+				local nearestChaser, nearestDist = nil, math.huge
+				if seated then
+					for _, cop in ipairs(PoliceService.Cops) do
+						local dist = (cop.chassis.Position - ch.Position).Magnitude
+						if cop.mode == "chase" and cop.target == player then
+							if dist < 140 then seen = true end
+							if dist < nearestDist then nearestChaser, nearestDist = cop, dist end
+						elseif dist < H.SeeDistance and hasLOS(cop, ch) then
+							seen = true
+							if speeding and cop.mode == "roam" then
+								cop.mode = "chase"
+								cop.target = player
+								cop.wp = nil
+							end
+						end
+					end
+
+					-- speed cameras
+					for i, camPos in ipairs(WorldGen.Cameras or {}) do
+						local flat = Vector3.new(ch.Position.X - camPos.X, 0, ch.Position.Z - camPos.Z).Magnitude
+						local cd = s.camCooldown[i]
+						if flat < 22 and speed > H.SpeedCameraLimit and (not cd or os.clock() - cd > 10) then
+							s.camCooldown[i] = os.clock()
+							Notify:FireClient(player, "banner", "SPEED CAMERA!", "Flashed at " .. math.floor(speed * 0.625) .. " MPH")
+							HeatService.AddHeat(player, H.CameraGain)
+						end
+					end
+				end
+
+				if seen and speeding then
+					HeatService.AddHeat(player, H.GainPerSecondSeen * step)
+				end
+
+				if s.stars > 0 then
+					s.chaseTime += step
+					local decay = 1
+					if d.legend >= 4 then decay += 0.15 end
+					if player:GetAttribute("Pass_GarageKing") then decay += 0.25 end
+					if seen then
+						s.unseen = 0
+					else
+						s.unseen += step * decay
+						s.points = math.max(0, s.points - 3 * step * decay)
+						s.stars = math.max(starsFor(s.points), 1)
+					end
+					-- keep the right number of chasers alive
+					local want = H.MaxCopsByStars[s.stars] or 2
+					local have = PoliceService.CountChasing(player)
+					spawnTimer[player] = (spawnTimer[player] or 0) + step
+					if have < want and spawnTimer[player] > 1.0 then
+						spawnTimer[player] = 0
+						-- convert a nearby roaming cop first, otherwise spawn one ahead/around the player
+						local converted = false
+						for _, cop in ipairs(PoliceService.Cops) do
+							if cop.mode == "roam" and (cop.chassis.Position - ch.Position).Magnitude < 260 then
+								cop.mode, cop.target = "chase", player
+								converted = true
+								break
+							end
+						end
+						if not converted then
+							for _ = 1, 8 do
+								local pos, dir = WorldGen.RandomRoadPoint()
+								local dd = (pos - ch.Position).Magnitude
+								if dd > 130 and dd < 330 then
+									local def = Config.CarById[d.equipped]
+									PoliceService.Spawn("chase", player, pos, dir, s.stars, def and def.top, def and def.accel)
+									break
+								end
+							end
+						end
+					end
+
+					-- busted?
+					if seated and nearestChaser and nearestDist < H.BustDistance and speed < H.BustSpeed then
+						s.bust = math.min(1, s.bust + step / H.BustSeconds)
+					else
+						s.bust = math.max(0, s.bust - step * 1.5)
+					end
+					if s.bust >= 1 then
+						busted(player, s)
+					elseif s.unseen >= H.EscapeSeconds then
+						escaped(player, s)
+					else
+						publish(player, s)
+					end
+				else
+					s.points = math.max(0, s.points - 4 * step)
+					publish(player, s)
+				end
+			end
+		end
+	end)
+end
+
+return HeatService
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX14">
+				<Properties>
+					<string name="Name">LightingService</string>
+					<ProtectedString name="Source"><![CDATA[-- LightingService.lua: cinematic lighting + post-processing + day/night cycle.
+-- NOTE: Lighting.Technology = Future must be set in the place file (the build tool does this).
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+local CollectionService = game:GetService("CollectionService")
+
+local LightingService = {}
+
+local function ensure(class, name)
+	local o = Lighting:FindFirstChild(name)
+	if not o then
+		o = Instance.new(class)
+		o.Name = name
+		o.Parent = Lighting
+	end
+	return o
+end
+
+function LightingService.Start()
+	Lighting.GlobalShadows = true
+	Lighting.ShadowSoftness = 0.2
+	Lighting.EnvironmentDiffuseScale = 1
+	Lighting.EnvironmentSpecularScale = 1
+	Lighting.Brightness = 2.2
+	Lighting.ExposureCompensation = 0.1
+	Lighting.OutdoorAmbient = Color3.fromRGB(70, 74, 96)
+	Lighting.Ambient = Color3.fromRGB(40, 44, 64)
+	Lighting.ColorShift_Top = Color3.fromRGB(255, 190, 120)
+	Lighting.ClockTime = 17.6
+
+	local atm = ensure("Atmosphere", "NSAtmosphere")
+	atm.Density = 0.34
+	atm.Offset = 0.25
+	atm.Color = Color3.fromRGB(190, 170, 200)
+	atm.Decay = Color3.fromRGB(255, 150, 110)
+	atm.Glare = 0.45
+	atm.Haze = 1.6
+
+	local cc = ensure("ColorCorrectionEffect", "NSColor")
+	cc.Contrast = 0.14
+	cc.Saturation = 0.2
+	cc.TintColor = Color3.fromRGB(255, 244, 236)
+
+	local bloom = ensure("BloomEffect", "NSBloom")
+	bloom.Intensity = 0.55
+	bloom.Size = 28
+	bloom.Threshold = 1.5
+
+	local rays = ensure("SunRaysEffect", "NSRays")
+	rays.Intensity = 0.1
+	rays.Spread = 0.8
+
+	local dof = ensure("DepthOfFieldEffect", "NSDof")
+	dof.FarIntensity = 0.12
+	dof.FocusDistance = 90
+	dof.InFocusRadius = 120
+	dof.NearIntensity = 0
+
+	local sky = ensure("Sky", "NSSky")
+	sky.StarCount = 3000
+	sky.SunAngularSize = 14
+
+	-- 24 minute day. Street lights are only on at night.
+	task.spawn(function()
+		local last = 0
+		while true do
+			local dt = RunService.Heartbeat:Wait()
+			Lighting.ClockTime = (Lighting.ClockTime + dt / 60) % 24
+			last += dt
+			if last > 2 then
+				last = 0
+				local t = Lighting.ClockTime
+				local night = (t > 18.2 or t < 5.8)
+				for _, l in ipairs(CollectionService:GetTagged("StreetLight")) do
+					l.Enabled = night
+				end
+				-- stronger bloom/tint at night for neon pop
+				cc.TintColor = night and Color3.fromRGB(220, 230, 255) or Color3.fromRGB(255, 244, 236)
+			end
+		end
+	end)
+end
+
+return LightingService
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="Script" referent="RBX15">
+				<Properties>
+					<string name="Name">Main</string>
+					<ProtectedString name="Source"><![CDATA[-- Main.server.lua: boots every server system in the right order.
+local Players = game:GetService("Players")
+local PhysicsService = game:GetService("PhysicsService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Server = script.Parent
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+
+-- Collision groups: cars ignore characters, and ground-probe rays ignore cars and characters.
+for _, name in ipairs({ "Cars", "Characters", "CarRay" }) do
+	pcall(function() PhysicsService:RegisterCollisionGroup(name) end)
+end
+PhysicsService:CollisionGroupSetCollidable("Cars", "CarRay", false)
+PhysicsService:CollisionGroupSetCollidable("Characters", "CarRay", false)
+PhysicsService:CollisionGroupSetCollidable("Characters", "Cars", false)
+PhysicsService:CollisionGroupSetCollidable("CarRay", "CarRay", false)
+
+local Net = require(Shared:WaitForChild("Net"))
+local Config = require(Shared:WaitForChild("Config"))
+
+local Actions = require(Server:WaitForChild("Actions"))
+Net.Get("Action").OnServerInvoke = function(player, name, ...)
+	return Actions.Handle(player, name, ...)
+end
+
+require(Server:WaitForChild("LightingService")).Start()
+local world = require(Server:WaitForChild("WorldGen")).Build()
+
+local DataService = require(Server:WaitForChild("DataService"))
+DataService.Init()
+local Economy = require(Server:WaitForChild("EconomyService"))
+local Garage = require(Server:WaitForChild("GarageService"))
+local Police = require(Server:WaitForChild("PoliceService"))
+local Heat = require(Server:WaitForChild("HeatService"))
+local Activity = require(Server:WaitForChild("ActivityService"))
+local Monetization = require(Server:WaitForChild("MonetizationService"))
+local AntiExploit = require(Server:WaitForChild("AntiExploitService"))
+
+Garage.Init()
+Police.Init()
+Heat.Init()
+Activity.Init()
+Monetization.Init()
+AntiExploit.Init()
+
+-- Load data BEFORE the character spawns, so the car spawns correctly.
+Players.CharacterAutoLoads = false
+local function onPlayer(player)
+	DataService.Load(player)
+	Economy.Sync(player)
+	player:LoadCharacter()
+end
+Players.PlayerAdded:Connect(onPlayer)
+for _, p in ipairs(Players:GetPlayers()) do
+	task.spawn(onPlayer, p)
+end
+
+-- Respawn after death
+Players.PlayerAdded:Connect(function(player)
+	player.CharacterAdded:Connect(function(char)
+		local hum = char:WaitForChild("Humanoid")
+		hum.Died:Connect(function()
+			task.wait(2.5)
+			if player.Parent then player:LoadCharacter() end
+		end)
+	end)
+end)
+
+print(("[%s] server ready. Persistent data: %s"):format(Config.GameName, tostring(DataService.Persistent)))
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX16">
+				<Properties>
+					<string name="Name">MonetizationService</string>
+					<ProtectedString name="Source"><![CDATA[-- MonetizationService.lua: game passes + developer products + idempotent receipts.
+-- Items with id = 0 are "not set up yet": Studio can test them for free, live servers refuse.
+local Players = game:GetService("Players")
+local MarketplaceService = game:GetService("MarketplaceService")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Net = require(Shared:WaitForChild("Net"))
+
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local Economy = require(script.Parent:WaitForChild("EconomyService"))
+local Actions = require(script.Parent:WaitForChild("Actions"))
+
+local Notify = Net.Get("Notify")
+local Monetization = {}
+
+local function garage() return require(script.Parent:WaitForChild("GarageService")) end
+local function heat() return require(script.Parent:WaitForChild("HeatService")) end
+
+local function setPass(player, key, on)
+	player:SetAttribute("Pass_" .. key, on and true or nil)
+	if key == "NitroMaster" then
+		garage().RefreshStats(player)
+	end
+end
+
+local function grantProduct(player, key, product)
+	local d = DataService.Get(player)
+	if not d then return false end
+	if product.kind == "cash" then
+		local ipm = Economy.IncomePerMinute(player)
+		local amount = math.max(product.floor, math.floor(ipm * product.minutes))
+		Economy.Pay(player, amount, product.name, true)
+	elseif product.kind == "boost" then
+		local base = math.max(os.time(), d.boostUntil)
+		d.boostUntil = base + product.minutes * 60
+		Economy.Sync(player)
+		Notify:FireClient(player, "banner", "2x CASH BOOST", product.minutes .. " minutes")
+	elseif product.kind == "heat" then
+		heat().Clear(player)
+		Notify:FireClient(player, "banner", "COPS LOST", "Heat cleared")
+	elseif product.kind == "car" then
+		d.cars[product.carId] = true
+		d.equipped = product.carId
+		Economy.Sync(player)
+		garage().SpawnCar(player, garage().CarPosition(player), garage().CarDir(player), true)
+		Notify:FireClient(player, "banner", "NEW CAR", Config.CarById[product.carId].name)
+	end
+	return true
+end
+
+function Monetization.Init()
+	Players.PlayerAdded:Connect(function(player)
+		for key, pass in pairs(Config.Passes) do
+			if pass.id ~= 0 then
+				task.spawn(function()
+					local ok, owns = pcall(function()
+						return MarketplaceService:UserOwnsGamePassAsync(player.UserId, pass.id)
+					end)
+					if ok and owns then setPass(player, key, true) end
+				end)
+			end
+		end
+	end)
+
+	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, passId, purchased)
+		if not purchased then return end
+		for key, pass in pairs(Config.Passes) do
+			if pass.id == passId then
+				setPass(player, key, true)
+				Notify:FireClient(player, "banner", "THANK YOU!", pass.name .. " unlocked")
+			end
+		end
+	end)
+
+	MarketplaceService.ProcessReceipt = function(info)
+		local player = Players:GetPlayerByUserId(info.PlayerId)
+		if not player then return Enum.ProductPurchaseDecision.NotProcessedYet end
+		local d = DataService.Get(player)
+		if not d then return Enum.ProductPurchaseDecision.NotProcessedYet end
+		local rid = tostring(info.PurchaseId)
+		if d.receipts[rid] then return Enum.ProductPurchaseDecision.PurchaseGranted end
+		local productKey, product
+		for k, p in pairs(Config.Products) do
+			if p.id ~= 0 and p.id == info.ProductId then productKey, product = k, p break end
+		end
+		if not product then return Enum.ProductPurchaseDecision.NotProcessedYet end
+		if not grantProduct(player, productKey, product) then return Enum.ProductPurchaseDecision.NotProcessedYet end
+		d.receipts[rid] = os.time()
+		if not DataService.Save(player) then return Enum.ProductPurchaseDecision.NotProcessedYet end
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+
+	Actions.Register("BuyPass", function(player, key)
+		local pass = Config.Passes[key]
+		if not pass then return { ok = false } end
+		if pass.id == 0 then
+			if RunService:IsStudio() and Config.TestPurchasesInStudio then
+				setPass(player, key, true)
+				return { ok = true, test = true }
+			end
+			return { ok = false, err = "Not available yet" }
+		end
+		MarketplaceService:PromptGamePassPurchase(player, pass.id)
+		return { ok = true }
+	end)
+
+	Actions.Register("BuyProduct", function(player, key)
+		local product = Config.Products[key]
+		if not product then return { ok = false } end
+		if product.id == 0 then
+			if RunService:IsStudio() and Config.TestPurchasesInStudio then
+				grantProduct(player, key, product)
+				return { ok = true, test = true }
+			end
+			return { ok = false, err = "Not available yet" }
+		end
+		MarketplaceService:PromptProductPurchase(player, product.id)
+		return { ok = true }
+	end)
+end
+
+return Monetization
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX17">
+				<Properties>
+					<string name="Name">PoliceService</string>
+					<ProtectedString name="Source"><![CDATA[-- PoliceService.lua: cop cars driven by the SAME CarPhysics as players, steered by simple AI.
+-- Cops never use weapons: they chase, box in, ram, and block. Everything is non-violent.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local CarPhysics = require(Shared:WaitForChild("CarPhysics"))
+local CarBuilder = require(script.Parent:WaitForChild("CarBuilder"))
+local WorldGen = require(script.Parent:WaitForChild("WorldGen"))
+
+local PoliceService = {}
+PoliceService.Cops = {}
+PoliceService.OnRam = nil -- set by HeatService: function(player)
+
+local GarageService -- lazy (avoids circular require)
+local function garage()
+	if not GarageService then
+		GarageService = require(script.Parent:WaitForChild("GarageService"))
+	end
+	return GarageService
+end
+
+local MAX_COPS = 26
+
+local function copStats(stars, refTop, refAccel)
+	local top = math.clamp((refTop or 170) * 0.9 + stars * 9, 150, 345)
+	local accel = math.clamp((refAccel or 60) * 0.92 + stars * 3, 50, 150)
+	return {
+		top = top,
+		accel = accel,
+		brake = 170,
+		turn = 2.55,
+		grip = 7.8,
+		nitro = stars >= 3 and 2.5 or 0,
+		nitroRegen = 0.2,
+	}
+end
+
+function PoliceService.Spawn(mode, targetPlayer, pos, dir, stars, refTop, refAccel)
+	if #PoliceService.Cops >= MAX_COPS then
+		return nil
+	end
+	local model = CarBuilder.Build(Config.PoliceCar, { police = true, stats = copStats(stars or 1, refTop, refAccel) })
+	model.Name = "Cop"
+	local hover = model:GetAttribute("Hover")
+	local p = Vector3.new(pos.X, hover + 1, pos.Z)
+	model:PivotTo(CFrame.lookAt(p, p + Vector3.new(dir.X, 0, dir.Z)))
+	model.Parent = workspace:FindFirstChild("Cars") or workspace
+	local chassis = model.PrimaryPart
+	pcall(function() chassis:SetNetworkOwner(nil) end)
+
+	local stats = copStats(stars or 1, refTop, refAccel)
+	local cop = {
+		model = model,
+		chassis = chassis,
+		phys = CarPhysics.new(model, stats),
+		mode = mode,
+		target = targetPlayer,
+		wp = nil,
+		stuck = 0,
+		reverseT = 0,
+		flank = (math.random() < 0.5 and -1 or 1) * math.random(10, 26),
+		born = os.clock(),
+		lastRam = {},
+	}
+	chassis.Touched:Connect(function(other)
+		local m = other:FindFirstAncestorOfClass("Model")
+		if not m or not m:GetAttribute("OwnerUserId") then return end
+		local plr = Players:GetPlayerByUserId(m:GetAttribute("OwnerUserId"))
+		if not plr then return end
+		local now = os.clock()
+		if cop.lastRam[plr] and now - cop.lastRam[plr] < 1.2 then return end
+		cop.lastRam[plr] = now
+		if PoliceService.OnRam then PoliceService.OnRam(plr, cop) end
+	end)
+	table.insert(PoliceService.Cops, cop)
+	return cop
+end
+
+function PoliceService.Remove(cop)
+	for i, c in ipairs(PoliceService.Cops) do
+		if c == cop then
+			table.remove(PoliceService.Cops, i)
+			break
+		end
+	end
+	if cop.model then
+		cop.model:Destroy()
+	end
+end
+
+function PoliceService.CountChasing(player)
+	local n = 0
+	for _, c in ipairs(PoliceService.Cops) do
+		if c.mode == "chase" and c.target == player then n += 1 end
+	end
+	return n
+end
+
+-- stop chasing a player (cops go back to patrol; far ones vanish quickly)
+function PoliceService.Release(player)
+	for _, c in ipairs(PoliceService.Cops) do
+		if c.target == player then
+			c.mode = "roam"
+			c.target = nil
+			c.wp = nil
+		end
+	end
+end
+
+local function aiInput(cop, dt)
+	local chassis = cop.chassis
+	local cf = chassis.CFrame
+	local goal
+	local cap = math.huge
+	local dist = 0
+	if cop.mode == "chase" and cop.target then
+		local car = garage().GetCar(cop.target)
+		if not car or not car.PrimaryPart then
+			cop.mode = "roam"
+			cop.target = nil
+		else
+			local tc = car.PrimaryPart
+			goal = tc.Position + tc.AssemblyLinearVelocity * 0.45
+			dist = (goal - cf.Position).Magnitude
+			if dist > 70 then
+				goal += tc.CFrame.RightVector * cop.flank
+			end
+		end
+	end
+	if not goal then
+		if not cop.wp or (cop.wp - cf.Position).Magnitude < 35 then
+			cop.wp = WorldGen.RandomRoadPoint()
+		end
+		goal = cop.wp
+		cap = 92
+		dist = (goal - cf.Position).Magnitude
+	end
+
+	local rel = cf:PointToObjectSpace(goal)
+	local angle = math.atan2(rel.X, -rel.Z)
+	local steer = math.clamp(angle * 2.4, -1, 1)
+	local throttle = 1
+	local speed = cop.phys.fwd
+	if math.abs(angle) > 1.9 and rel.Magnitude < 70 then
+		throttle = -1
+		steer = -steer
+	elseif math.abs(angle) > 1.0 then
+		throttle = 0.55
+	end
+
+	-- obstacle avoidance
+	local params = cop.phys.rayParams
+	local ahead = workspace:Raycast(cf.Position, cf.LookVector * 28, params)
+	if ahead and ahead.Normal.Y < 0.6 then
+		local lr = workspace:Raycast(cf.Position, (cf.LookVector - cf.RightVector * 0.8).Unit * 26, params)
+		local rr = workspace:Raycast(cf.Position, (cf.LookVector + cf.RightVector * 0.8).Unit * 26, params)
+		local ld = lr and lr.Distance or 26
+		local rd = rr and rr.Distance or 26
+		steer = (rd >= ld) and 1 or -1
+		throttle = math.min(throttle, 0.5)
+	end
+
+	if speed > cap then
+		throttle = speed > cap * 1.08 and -0.3 or 0
+	end
+
+	if math.abs(speed) < 6 and throttle > 0 then
+		cop.stuck += dt
+	else
+		cop.stuck = math.max(0, cop.stuck - dt)
+	end
+	if cop.stuck > 1.3 then
+		cop.reverseT = 1.1
+		cop.stuck = 0
+	end
+	if cop.reverseT > 0 then
+		cop.reverseT -= dt
+		throttle = -1
+		steer = -steer
+	end
+
+	return { throttle = throttle, steer = steer, handbrake = false, nitro = cop.mode == "chase" and dist > 130 }
+end
+
+function PoliceService.Init()
+	local flashT, flashOn = 0, false
+	RunService.Heartbeat:Connect(function(dt)
+		flashT += dt
+		local toggle = false
+		if flashT > 0.14 then
+			flashT = 0
+			flashOn = not flashOn
+			toggle = true
+		end
+		for i = #PoliceService.Cops, 1, -1 do
+			local cop = PoliceService.Cops[i]
+			if not cop.model or not cop.model.Parent then
+				table.remove(PoliceService.Cops, i)
+			else
+				-- fell off the world / flipped far away
+				if cop.chassis.Position.Y < -50 then
+					PoliceService.Remove(cop)
+				else
+					cop.phys:Step(dt, aiInput(cop, dt))
+					if toggle then
+						local chasing = cop.mode == "chase"
+						for _, d in ipairs(cop.model:GetChildren()) do
+							if d:GetAttribute("Siren") then
+								local isRed = d.Name == "SirenRed"
+								local on = chasing and (isRed == flashOn)
+								d.Transparency = on and 0 or (chasing and 0.7 or 0.4)
+								local l = d:FindFirstChild("SirenLight")
+								if l then l.Enabled = on end
+							end
+						end
+					end
+				end
+			end
+		end
+	end)
+
+	-- Keep a few patrol cars roaming (they are what "spots" you)
+	task.spawn(function()
+		while true do
+			task.wait(2)
+			local players = Players:GetPlayers()
+			if #players > 0 then
+				local roamCount = 0
+				for _, c in ipairs(PoliceService.Cops) do
+					if c.mode == "roam" then roamCount += 1 end
+				end
+				local want = math.min(5, 2 + #players)
+				if roamCount < want then
+					local pos, dir = WorldGen.RandomRoadPoint()
+					local tooClose = false
+					for _, p in ipairs(players) do
+						local car = garage().GetCar(p)
+						if car and (car.PrimaryPart.Position - pos).Magnitude < 150 then
+							tooClose = true
+						end
+					end
+					if not tooClose then
+						PoliceService.Spawn("roam", nil, pos, dir, 1)
+					end
+				end
+				-- clean up chasers that lost their target far behind
+				for i = #PoliceService.Cops, 1, -1 do
+					local c = PoliceService.Cops[i]
+					if c.mode == "roam" and os.clock() - c.born > 120 then
+						local near = false
+						for _, p in ipairs(players) do
+							local car = garage().GetCar(p)
+							if car and (car.PrimaryPart.Position - c.chassis.Position).Magnitude < 500 then
+								near = true
+							end
+						end
+						if not near then
+							PoliceService.Remove(c)
+						end
+					end
+				end
+			end
+		end
+	end)
+end
+
+return PoliceService
+]]></ProtectedString>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX18">
+				<Properties>
+					<string name="Name">WorldGen</string>
+					<ProtectedString name="Source"><![CDATA[-- WorldGen.lua
+-- Builds the whole city procedurally: roads, lane markings, blocks, buildings with lit windows,
+-- parks, jump plazas, street lights, speed cameras, invisible walls.
+-- Deterministic (seeded) so the city is the same every server.
+
+local CollectionService = game:GetService("CollectionService")
+
+local WorldGen = {}
+
+local CELL = 150
+local ROAD = 40
+local R = 4 -- grid radius: intersections from -R..R
+local EXTENT = (R + 0.5) * CELL
+
+WorldGen.CELL = CELL
+WorldGen.ROAD = ROAD
+WorldGen.R = R
+WorldGen.EXTENT = EXTENT
+
+local rng = Random.new(20260101)
+
+local BUILDING_COLORS = {
+	Color3.fromRGB(58, 64, 82), Color3.fromRGB(78, 70, 96), Color3.fromRGB(46, 78, 96),
+	Color3.fromRGB(96, 70, 70), Color3.fromRGB(70, 86, 70), Color3.fromRGB(104, 100, 112),
+	Color3.fromRGB(40, 48, 64), Color3.fromRGB(120, 92, 70),
+}
+local NEON_COLORS = {
+	Color3.fromRGB(0, 220, 255), Color3.fromRGB(255, 60, 200), Color3.fromRGB(255, 190, 40),
+	Color3.fromRGB(120, 255, 120), Color3.fromRGB(160, 100, 255),
+}
+
+local function mk(parent, name, size, cf, color, material)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = material or Enum.Material.SmoothPlastic
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Parent = parent
+	return p
+end
+
+local function building(parent, cx, cz, w, d, h, colorIdx)
+	local col = BUILDING_COLORS[colorIdx]
+	local neon = NEON_COLORS[rng:NextInteger(1, #NEON_COLORS)]
+	local base = 0.4
+	local b = mk(parent, "Building", Vector3.new(w, h, d), CFrame.new(cx, base + h / 2, cz), col, Enum.Material.Concrete)
+	b.Reflectance = 0.04
+
+	-- roof trim + antenna
+	local trim = mk(parent, "Trim", Vector3.new(w + 1, 1, d + 1), CFrame.new(cx, base + h + 0.5, cz), Color3.fromRGB(30, 32, 40), Enum.Material.Metal)
+	trim.CanCollide = false
+	local band = mk(parent, "NeonBand", Vector3.new(w + 0.3, 0.8, d + 0.3), CFrame.new(cx, base + h - 3, cz), neon, Enum.Material.Neon)
+	band.CanCollide = false
+	band.CanQuery = false
+
+	-- lit window strips on the four faces
+	local floors = math.max(1, math.floor(h / 14))
+	local winCol = Color3.fromRGB(255, 226, 150)
+	for fl = 1, floors do
+		local y = base + fl * (h / (floors + 1))
+		if rng:NextNumber() < 0.85 then
+			for _, face in ipairs({ { 0, 1 }, { 0, -1 }, { 1, 0 }, { -1, 0 } }) do
+				if rng:NextNumber() < 0.7 then
+					local fx, fz = face[1], face[2]
+					local sz = (fx == 0) and Vector3.new(w * 0.78, 2.2, 0.35) or Vector3.new(0.35, 2.2, d * 0.78)
+					local pos = Vector3.new(cx + fx * (w / 2 + 0.1), y, cz + fz * (d / 2 + 0.1))
+					local win = mk(parent, "Windows", sz, CFrame.new(pos), winCol, Enum.Material.Neon)
+					win.Transparency = 0.2 + rng:NextNumber() * 0.5
+					win.CanCollide = false
+					win.CanQuery = false
+					win.CanTouch = false
+				end
+			end
+		end
+	end
+end
+
+local function tree(parent, x, z)
+	local h = rng:NextNumber(10, 16)
+	local trunk = mk(parent, "Trunk", Vector3.new(1.6, h * 0.5, 1.6), CFrame.new(x, 0.4 + h * 0.25, z), Color3.fromRGB(96, 66, 40), Enum.Material.Wood)
+	trunk.CanCollide = true
+	local crown = Instance.new("Part")
+	crown.Name = "Crown"
+	crown.Shape = Enum.PartType.Ball
+	crown.Anchored = true
+	crown.Size = Vector3.new(h * 0.9, h * 0.9, h * 0.9)
+	crown.Position = Vector3.new(x, 0.4 + h * 0.6, z)
+	crown.Color = Color3.fromRGB(46 + rng:NextInteger(0, 30), 120 + rng:NextInteger(0, 40), 50)
+	crown.Material = Enum.Material.Grass
+	crown.CanCollide = false
+	crown.Parent = parent
+end
+
+local function ramp(parent, x, z, yaw, length, width, angleDeg)
+	local a = math.rad(angleDeg)
+	local thick = 3
+	local yc = (length / 2) * math.sin(a) + (thick / 2) * math.cos(a) - 0.5
+	local base = CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0)
+	local p = mk(parent, "Ramp", Vector3.new(width, thick, length), base * CFrame.new(0, yc, 0) * CFrame.Angles(a, 0, 0), Color3.fromRGB(255, 190, 40), Enum.Material.SmoothPlastic)
+	-- chevron stripes
+	for i = 1, 4 do
+		local s = mk(parent, "RampStripe", Vector3.new(width * 0.8, 0.12, 1.6), base * CFrame.new(0, yc + (thick / 2 + 0.07) / math.cos(a), 0) * CFrame.Angles(a, 0, 0) * CFrame.new(0, 0, (i - 2.5) * (length / 5)), Color3.fromRGB(20, 20, 24))
+		s.CanCollide = false
+	end
+	return p
+end
+
+function WorldGen.Build()
+	local world = Instance.new("Folder")
+	world.Name = "World"
+	local roads = Instance.new("Folder")
+	roads.Name = "Roads"
+	roads.Parent = world
+	local blocks = Instance.new("Folder")
+	blocks.Name = "Blocks"
+	blocks.Parent = world
+	local props = Instance.new("Folder")
+	props.Name = "Props"
+	props.Parent = world
+
+	local cars = Instance.new("Folder")
+	cars.Name = "Cars"
+	cars.Parent = workspace
+
+	-- Ground slab
+	local size = EXTENT * 2 + 500
+	local ground = mk(world, "Ground", Vector3.new(size, 2, size), CFrame.new(0, -1, 0), Color3.fromRGB(34, 38, 46), Enum.Material.Concrete)
+	ground.Name = "Ground"
+
+	local asphalt = Color3.fromRGB(38, 40, 46)
+	local len = EXTENT * 2
+
+	-- Roads
+	for i = -R, R do
+		local c = i * CELL
+		mk(roads, "RoadH", Vector3.new(len, 0.2, ROAD), CFrame.new(0, 0.1, c), asphalt, Enum.Material.Asphalt)
+		mk(roads, "RoadV", Vector3.new(ROAD, 0.2, len), CFrame.new(c, 0.1, 0), asphalt, Enum.Material.Asphalt)
+	end
+	-- Lane markings: dashed center + solid edge lines (skip intersections)
+	local dashCol = Color3.fromRGB(255, 205, 60)
+	local edgeCol = Color3.fromRGB(230, 232, 240)
+	for i = -R, R do
+		local c = i * CELL
+		-- along X (horizontal road at z = c)
+		local x = -EXTENT + 10
+		while x < EXTENT - 10 do
+			local nearInter = math.abs(((x + EXTENT) % CELL) - CELL / 2) < ROAD / 2 + 4
+			if not nearInter then
+				local d1 = mk(roads, "Dash", Vector3.new(9, 0.06, 0.5), CFrame.new(x, 0.23, c), dashCol)
+				d1.CanCollide = false
+				d1.CanQuery = false
+				local d2 = mk(roads, "Dash", Vector3.new(0.5, 0.06, 9), CFrame.new(c, 0.23, x), dashCol)
+				d2.CanCollide = false
+				d2.CanQuery = false
+			end
+			x += 20
+		end
+		-- edge lines along each road segment between intersections
+		for j = -R, R - 1 do
+			local mid = (j + 0.5) * CELL
+			local segLen = CELL - ROAD - 4
+			for _, sgn in ipairs({ -1, 1 }) do
+				local e1 = mk(roads, "Edge", Vector3.new(segLen, 0.06, 0.45), CFrame.new(mid, 0.23, c + sgn * (ROAD / 2 - 1.5)), edgeCol)
+				e1.CanCollide = false
+				e1.CanQuery = false
+				local e2 = mk(roads, "Edge", Vector3.new(0.45, 0.06, segLen), CFrame.new(c + sgn * (ROAD / 2 - 1.5), 0.23, mid), edgeCol)
+				e2.CanCollide = false
+				e2.CanQuery = false
+			end
+		end
+	end
+
+	-- Blocks
+	local blockSize = CELL - ROAD
+	for i = -R, R - 1 do
+		for j = -R, R - 1 do
+			local cx, cz = (i + 0.5) * CELL, (j + 0.5) * CELL
+			local slab = mk(blocks, "Sidewalk", Vector3.new(blockSize, 0.4, blockSize), CFrame.new(cx, 0.2, cz), Color3.fromRGB(122, 124, 132), Enum.Material.Concrete)
+			slab.Name = "Sidewalk"
+			local roll = rng:NextNumber()
+			local distCenter = math.sqrt(cx * cx + cz * cz) / EXTENT
+			if roll < 0.14 then
+				-- park
+				mk(blocks, "Grass", Vector3.new(blockSize - 8, 0.2, blockSize - 8), CFrame.new(cx, 0.5, cz), Color3.fromRGB(70, 140, 60), Enum.Material.Grass).CanCollide = false
+				for _ = 1, 9 do
+					tree(blocks, cx + rng:NextNumber(-blockSize / 2 + 8, blockSize / 2 - 8), cz + rng:NextNumber(-blockSize / 2 + 8, blockSize / 2 - 8))
+				end
+			elseif roll < 0.26 then
+				-- jump plaza: two ramps facing each other across a gap
+				mk(blocks, "Plaza", Vector3.new(blockSize - 6, 0.2, blockSize - 6), CFrame.new(cx, 0.5, cz), Color3.fromRGB(70, 72, 82), Enum.Material.Slate).CanCollide = false
+				ramp(blocks, cx, cz - 30, 0, 36, 24, 16)
+				ramp(blocks, cx, cz + 30, math.pi, 36, 24, 16)
+			else
+				-- 2x2 building lots
+				local lot = (blockSize - 12) / 2
+				for ix = 0, 1 do
+					for iz = 0, 1 do
+						if rng:NextNumber() < 0.88 then
+							local hx = cx + (ix - 0.5) * (lot + 4)
+							local hz = cz + (iz - 0.5) * (lot + 4)
+							local h = rng:NextNumber(26, 70) + (1 - distCenter) * rng:NextNumber(20, 150)
+							building(blocks, hx, hz, lot - 2, lot - 2, h, rng:NextInteger(1, #BUILDING_COLORS))
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- Street lights (at corners of every other intersection) + speed cameras
+	local cameras = {}
+	local lights = {}
+	for i = -R, R do
+		for j = -R, R do
+			local ix, iz = i * CELL, j * CELL
+			if (i + j) % 2 == 0 then
+				local ox = ROAD / 2 + 3
+				local pole = mk(props, "LightPole", Vector3.new(1, 24, 1), CFrame.new(ix + ox, 12, iz + ox), Color3.fromRGB(40, 42, 50), Enum.Material.Metal)
+				local head = mk(props, "LightHead", Vector3.new(5, 0.8, 2), CFrame.new(ix + ox - 2, 24.4, iz + ox), Color3.fromRGB(255, 214, 140), Enum.Material.Neon)
+				head.CanCollide = false
+				local pl = Instance.new("PointLight")
+				pl.Color = Color3.fromRGB(255, 200, 130)
+				pl.Range = 62
+				pl.Brightness = 1.6
+				pl.Shadows = false
+				pl.Parent = head
+				CollectionService:AddTag(pl, "StreetLight")
+				lights[#lights + 1] = pl
+			end
+			-- speed camera at a few intersections
+			if (i * 3 + j * 5) % 7 == 0 and math.abs(i) < R and math.abs(j) < R then
+				local post = mk(props, "CamPost", Vector3.new(1.2, 16, 1.2), CFrame.new(ix - ROAD / 2 - 2, 8, iz - ROAD / 2 - 2), Color3.fromRGB(70, 74, 86), Enum.Material.Metal)
+				local box = mk(props, "CamBox", Vector3.new(4, 2.4, 3), CFrame.new(ix - ROAD / 2 - 2, 16.6, iz - ROAD / 2 + 1), Color3.fromRGB(230, 230, 236), Enum.Material.SmoothPlastic)
+				box.CanCollide = false
+				local eye = mk(props, "CamEye", Vector3.new(1.4, 1.4, 0.5), CFrame.new(ix - ROAD / 2 - 2, 16.6, iz - ROAD / 2 + 2.6), Color3.fromRGB(255, 40, 40), Enum.Material.Neon)
+				eye.CanCollide = false
+				cameras[#cameras + 1] = Vector3.new(ix, 0, iz)
+			end
+		end
+	end
+
+	-- Invisible boundary walls
+	local wallH, wallT = 200, 10
+	local w1 = mk(world, "Wall", Vector3.new(len + 200, wallH, wallT), CFrame.new(0, wallH / 2, -EXTENT - 40), Color3.new(), Enum.Material.SmoothPlastic)
+	local w2 = mk(world, "Wall", Vector3.new(len + 200, wallH, wallT), CFrame.new(0, wallH / 2, EXTENT + 40), Color3.new(), Enum.Material.SmoothPlastic)
+	local w3 = mk(world, "Wall", Vector3.new(wallT, wallH, len + 200), CFrame.new(-EXTENT - 40, wallH / 2, 0), Color3.new(), Enum.Material.SmoothPlastic)
+	local w4 = mk(world, "Wall", Vector3.new(wallT, wallH, len + 200), CFrame.new(EXTENT + 40, wallH / 2, 0), Color3.new(), Enum.Material.SmoothPlastic)
+	for _, w in ipairs({ w1, w2, w3, w4 }) do
+		w.Transparency = 1
+		w.CanQuery = false
+	end
+
+	-- Spawn
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "SpawnLocation"
+	spawn.Anchored = true
+	spawn.Size = Vector3.new(8, 1, 8)
+	spawn.CFrame = CFrame.new(10, 1.2, -10)
+	spawn.Transparency = 1
+	spawn.CanCollide = false
+	spawn.Neutral = true
+	spawn.Duration = 0
+	spawn.Parent = world
+
+	world.Parent = workspace
+
+	WorldGen.Cameras = cameras
+	WorldGen.StreetLights = lights
+
+	-- Where a car spawns when you join (center of the crossing, facing north along the road)
+	WorldGen.SpawnCFrame = CFrame.new(-8, 0.3, 40) * CFrame.Angles(0, 0, 0)
+	return world
+end
+
+-- Random point on the road network, returned with a heading (for AI + jobs)
+function WorldGen.RandomRoadPoint()
+	local line = rng:NextInteger(-R, R) * CELL
+	local along = (math.random() * 2 - 1) * (EXTENT - 40)
+	local lane = (math.random() < 0.5 and -1 or 1) * ROAD * 0.22
+	if math.random() < 0.5 then
+		return Vector3.new(along, 0.3, line + lane), (lane > 0) and Vector3.new(-1, 0, 0) or Vector3.new(1, 0, 0)
+	else
+		return Vector3.new(line + lane, 0.3, along), (lane > 0) and Vector3.new(0, 0, 1) or Vector3.new(0, 0, -1)
+	end
+end
+
+-- Snap any world position to the nearest road centerline point + heading
+function WorldGen.NearestRoadPoint(pos)
+	local best, bestD, bestDir = nil, math.huge, Vector3.new(0, 0, -1)
+	for i = -R, R do
+		local c = i * CELL
+		-- horizontal road at z=c
+		local px = math.clamp(pos.X, -EXTENT + 30, EXTENT - 30)
+		local d1 = math.abs(pos.Z - c)
+		if d1 < bestD then
+			bestD = d1
+			best = Vector3.new(px, 0.3, c + ROAD * 0.22)
+			bestDir = Vector3.new(-1, 0, 0)
+		end
+		local pz = math.clamp(pos.Z, -EXTENT + 30, EXTENT - 30)
+		local d2 = math.abs(pos.X - c)
+		if d2 < bestD then
+			bestD = d2
+			best = Vector3.new(c + ROAD * 0.22, 0.3, pz)
+			bestDir = Vector3.new(0, 0, 1)
+		end
+	end
+	return best, bestDir
+end
+
+function WorldGen.RandomIntersection()
+	return Vector3.new(rng:NextInteger(-R, R) * CELL, 0.3, rng:NextInteger(-R, R) * CELL)
+end
+
+return WorldGen
+]]></ProtectedString>
+				</Properties>
+			</Item>
+		</Item>
+	</Item>
+	<Item class="StarterPlayer" referent="RBX32">
+		<Properties>
+			<string name="Name">StarterPlayer</string>
+		</Properties>
+			<Item class="StarterPlayerScripts" referent="RBX26">
+				<Properties>
+					<string name="Name">StarterPlayerScripts</string>
+				</Properties>
+				<Item class="Folder" referent="RBX19">
+					<Properties>
+						<string name="Name">Client</string>
+					</Properties>
+					<Item class="LocalScript" referent="RBX20">
+						<Properties>
+							<string name="Name">CarController</string>
+							<ProtectedString name="Source"><![CDATA[-- CarController.client.lua: drives the local player's car with CarPhysics + chase camera.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ContextActionService = game:GetService("ContextActionService")
+local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local CarPhysics = require(Shared:WaitForChild("CarPhysics"))
+local InputState = require(script.Parent:WaitForChild("InputState"))
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local phys, current
+local bound = false
+local camDir = Vector3.new(0, 0, -1)
+local camPos
+local fovNow = 70
+local shakeT = 0
+
+local function findMyCar()
+	for _, m in ipairs(CollectionService:GetTagged("Car")) do
+		if m:GetAttribute("OwnerUserId") == player.UserId and m.PrimaryPart and m:IsDescendantOf(workspace) then
+			return m
+		end
+	end
+	return nil
+end
+
+local function readStats(m)
+	return {
+		top = m:GetAttribute("Top") or 150,
+		accel = m:GetAttribute("Accel") or 50,
+		brake = m:GetAttribute("Brake") or 150,
+		turn = m:GetAttribute("Turn") or 2.3,
+		grip = m:GetAttribute("Grip") or 7,
+		nitro = m:GetAttribute("NitroMax") or 3,
+		nitroRegen = 0.12,
+	}
+end
+
+local function bindKeys()
+	if bound then return end
+	bound = true
+	ContextActionService:BindActionAtPriority("NS_Handbrake", function(_, state)
+		InputState.handbrakeHeld = (state == Enum.UserInputState.Begin)
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Space, Enum.KeyCode.ButtonX)
+	ContextActionService:BindActionAtPriority("NS_Nitro", function(_, state)
+		InputState.nitroHeld = (state == Enum.UserInputState.Begin)
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.LeftShift, Enum.KeyCode.ButtonR2)
+	-- stop gamepad A from kicking you out of the seat
+	ContextActionService:BindActionAtPriority("NS_NoJump", function()
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.ButtonA)
+end
+
+local function unbindKeys()
+	if not bound then return end
+	bound = false
+	ContextActionService:UnbindAction("NS_Handbrake")
+	ContextActionService:UnbindAction("NS_Nitro")
+	ContextActionService:UnbindAction("NS_NoJump")
+	InputState.handbrakeHeld = false
+	InputState.nitroHeld = false
+end
+
+local camParams = RaycastParams.new()
+camParams.FilterType = Enum.RaycastFilterType.Exclude
+camParams.CollisionGroup = "CarRay"
+
+local function updateCamera(dt, model)
+	local ch = model.PrimaryPart
+	local vel = ch.AssemblyLinearVelocity
+	local flatV = Vector3.new(vel.X, 0, vel.Z)
+	local speed = vel.Magnitude
+	local target = phys.heading
+	if flatV.Magnitude > 25 then
+		target = (target * 0.7 + flatV.Unit * 0.3).Unit
+	end
+	camDir = camDir:Lerp(target, 1 - math.exp(-dt * 5.5))
+	if camDir.Magnitude < 0.01 then camDir = target end
+	camDir = camDir.Unit
+
+	local top = InputState.top
+	local dist = 17 + math.min(speed, top) * 0.035
+	local height = 6.2 + math.min(speed, top) * 0.01
+	local desired = ch.Position - camDir * dist + Vector3.new(0, height, 0)
+	camPos = camPos and camPos:Lerp(desired, 1 - math.exp(-dt * 10)) or desired
+
+	-- keep camera out of buildings
+	local origin = ch.Position + Vector3.new(0, 3, 0)
+	local r = workspace:Raycast(origin, camPos - origin, camParams)
+	local finalPos = r and (r.Position + r.Normal * 1.2) or camPos
+
+	local shake = Vector3.zero
+	if InputState.nitroActive then
+		shakeT += dt * 60
+		shake = Vector3.new(math.sin(shakeT * 1.7), math.cos(shakeT * 2.1), 0) * 0.18
+	end
+	local look = ch.Position + camDir * 12 + Vector3.new(0, 2.8, 0)
+	camera.CFrame = CFrame.lookAt(finalPos + shake, look)
+
+	local targetFov = 68 + 26 * math.clamp(speed / top, 0, 1.4) + (InputState.nitroActive and 12 or 0)
+	fovNow += (targetFov - fovNow) * (1 - math.exp(-dt * 6))
+	camera.FieldOfView = fovNow
+end
+
+RunService.RenderStepped:Connect(function(dt)
+	camera = workspace.CurrentCamera
+	local model = findMyCar()
+	if model ~= current then
+		current = model
+		phys = model and CarPhysics.new(model, readStats(model)) or nil
+		camPos = nil
+		if phys then
+			camDir = phys.heading
+			camParams.FilterDescendantsInstances = { model }
+		end
+	end
+	if not phys or not current or not current.Parent then
+		InputState.driving = false
+		return
+	end
+
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	local seat = current:FindFirstChild("DriverSeat")
+	local occupied = seat and hum and seat.Occupant == hum
+	phys:SetStats(readStats(current))
+
+	local input
+	if occupied then
+		input = {
+			throttle = seat.ThrottleFloat,
+			steer = seat.SteerFloat,
+			handbrake = InputState.handbrakeHeld,
+			nitro = InputState.nitroHeld,
+		}
+		bindKeys()
+	else
+		input = { throttle = 0, steer = 0, handbrake = true, nitro = false }
+		unbindKeys()
+	end
+	phys:Step(dt, input)
+
+	if occupied and phys.drifting then
+		phys:AddNitro(dt * 0.35) -- drifting refills nitro
+	end
+
+	InputState.driving = occupied and true or false
+	InputState.speed = phys.speed
+	InputState.top = current:GetAttribute("Top") or 150
+	InputState.nitro = phys.nitro
+	InputState.nitroMax = math.max(0.01, phys.stats.nitro)
+	InputState.nitroActive = phys.nitroOn
+	InputState.drifting = phys.drifting
+
+	if occupied then
+		if camera.CameraType ~= Enum.CameraType.Scriptable then
+			camera.CameraType = Enum.CameraType.Scriptable
+		end
+		updateCamera(dt, current)
+	elseif camera.CameraType == Enum.CameraType.Scriptable then
+		camera.CameraType = Enum.CameraType.Custom
+		camera.FieldOfView = 70
+		fovNow = 70
+	end
+end)
+]]></ProtectedString>
+						</Properties>
+					</Item>
+					<Item class="LocalScript" referent="RBX21">
+						<Properties>
+							<string name="Name">HUD</string>
+							<ProtectedString name="Source"><![CDATA[-- HUD.client.lua: speedometer, nitro, cash, wanted stars, delivery arrow, toasts, banners, hotkeys.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Net = require(Shared:WaitForChild("Net"))
+local UI = require(script.Parent:WaitForChild("UI"))
+local InputState = require(script.Parent:WaitForChild("InputState"))
+
+local player = Players.LocalPlayer
+local C = UI.C
+local Action = Net.Get("Action")
+
+local gui = UI.new("ScreenGui", { Name = "NitroHUD", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 5 }, player:WaitForChild("PlayerGui"))
+local isTouch = UserInputService.TouchEnabled
+
+---------------------------------------------------------------- cash + boost
+local cashBox = UI.panel(gui, UDim2.fromOffset(230, 52), UDim2.fromOffset(16, 14))
+local cashLbl = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 1, 0), Position = UDim2.fromOffset(12, 0), Text = "$0", Font = Enum.Font.GothamBlack, TextSize = 30, TextColor3 = C.gold, TextXAlignment = Enum.TextXAlignment.Left }, cashBox)
+local boostLbl = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(230, 20), Position = UDim2.fromOffset(18, 70), Text = "", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.green, TextXAlignment = Enum.TextXAlignment.Left }, gui)
+local legendLbl = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(230, 20), Position = UDim2.fromOffset(18, 88), Text = "", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left }, gui)
+
+local shownCash = 0
+local function updateCash()
+	local target = player:GetAttribute("Cash") or 0
+	shownCash += (target - shownCash) * 0.25
+	if math.abs(target - shownCash) < 1 then shownCash = target end
+	cashLbl.Text = "$" .. UI.formatNumber(shownCash)
+end
+
+---------------------------------------------------------------- menu button
+local menuBtn = UI.button(gui, "GARAGE & SHOP  [G]", UDim2.fromOffset(190, 38), C.accent, function() end)
+menuBtn.Position = UDim2.fromOffset(16, 112)
+
+---------------------------------------------------------------- heat
+local heatBox = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(300, 90), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 14) }, gui)
+local stars = {}
+for i = 1, 5 do
+	stars[i] = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(52, 52), Position = UDim2.fromOffset((i - 1) * 56, 0), Text = "★", Font = Enum.Font.GothamBlack, TextSize = 46, TextColor3 = Color3.fromRGB(70, 74, 92) }, heatBox)
+end
+local heatText = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22), Position = UDim2.fromOffset(0, 54), Text = "", Font = Enum.Font.GothamBlack, TextSize = 18, TextColor3 = C.text }, heatBox)
+local bustBack, bustFill = UI.bar(heatBox, UDim2.fromOffset(280, 8), UDim2.fromOffset(0, 80), C.red)
+bustBack.Visible = false
+local flash = false
+
+---------------------------------------------------------------- speedometer
+local speedBox = UI.panel(gui, UDim2.fromOffset(300, 118), UDim2.new(0.5, 0, 1, -18), Vector2.new(0.5, 1))
+local speedLbl = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(190, 70), Position = UDim2.fromOffset(10, 4), Text = "0", Font = Enum.Font.GothamBlack, TextSize = 64, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Right }, speedBox)
+UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(80, 20), Position = UDim2.fromOffset(206, 38), Text = "MPH", Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left }, speedBox)
+local nitroBack, nitroFill = UI.bar(speedBox, UDim2.new(1, -28, 0, 14), UDim2.fromOffset(14, 78), C.accent)
+UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(60, 12), Position = UDim2.fromOffset(16, 96), Text = "NITRO", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left }, speedBox)
+local driftLbl = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(240, 36), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -146), Text = "", Font = Enum.Font.GothamBlack, TextSize = 30, TextColor3 = C.gold }, gui)
+
+---------------------------------------------------------------- job panel + arrow
+local jobBox = UI.panel(gui, UDim2.fromOffset(240, 104), UDim2.new(1, -16, 0, 14), Vector2.new(1, 0))
+local jobTitle = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 0, 22), Position = UDim2.fromOffset(12, 6), Text = "DELIVERY", Font = Enum.Font.GothamBlack, TextSize = 18, TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left }, jobBox)
+local jobInfo = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -16, 0, 60), Position = UDim2.fromOffset(12, 30), Text = "", Font = Enum.Font.GothamBold, TextSize = 15, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top }, jobBox)
+local arrow = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(60, 60), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.3, 0), Text = "▲", Font = Enum.Font.GothamBlack, TextSize = 46, TextColor3 = C.gold, Visible = false }, gui)
+
+local beacon
+local function setBeacon()
+	local pos = player:GetAttribute("JobPos")
+	if not pos then
+		if beacon then beacon:Destroy() beacon = nil end
+		return
+	end
+	if not beacon then
+		beacon = UI.new("Part", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Material = Enum.Material.Neon, Size = Vector3.new(12, 600, 12), Transparency = 0.55 }, workspace)
+	end
+	beacon.Position = Vector3.new(pos.X, 300, pos.Z)
+	beacon.Color = player:GetAttribute("JobHot") and C.red or C.gold
+end
+player:GetAttributeChangedSignal("JobPos"):Connect(setBeacon)
+player:GetAttributeChangedSignal("JobHot"):Connect(setBeacon)
+
+---------------------------------------------------------------- toasts + banners
+local toastHolder = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(300, 260), Position = UDim2.new(0, 16, 0.5, -90) }, gui)
+UI.new("UIListLayout", { VerticalAlignment = Enum.VerticalAlignment.Bottom, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, toastHolder)
+local toastOrder = 0
+
+local function toast(text, color)
+	toastOrder += 1
+	local f = UI.new("TextLabel", { Size = UDim2.fromOffset(280, 34), BackgroundColor3 = C.panel, BackgroundTransparency = 0.15, Text = "  " .. text, TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.GothamBlack, TextSize = 18, TextColor3 = color or C.gold, LayoutOrder = toastOrder }, toastHolder)
+	UI.corner(f, 8)
+	UI.stroke(f, color or C.gold, 1.2, 0.5)
+	f.Position = UDim2.fromOffset(-300, 0)
+	task.delay(3.4, function()
+		TweenService:Create(f, TweenInfo.new(0.4), { BackgroundTransparency = 1, TextTransparency = 1 }):Play()
+		task.wait(0.45)
+		f:Destroy()
+	end)
+end
+
+local bannerTitle = UI.new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.32, 0), Size = UDim2.fromOffset(700, 80), Text = "", Font = Enum.Font.GothamBlack, TextSize = 64, TextColor3 = C.gold, TextTransparency = 1 }, gui)
+local bannerSub = UI.new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.32, 56), Size = UDim2.fromOffset(700, 36), Text = "", Font = Enum.Font.GothamBold, TextSize = 24, TextColor3 = C.text, TextTransparency = 1 }, gui)
+local bannerToken = 0
+local function banner(title, sub)
+	bannerToken += 1
+	local my = bannerToken
+	local col = C.gold
+	if title == "BUSTED" or title == "WANTED" or title == "SPEED CAMERA!" or title == "HOT DELIVERY" or title == "DELIVERY FAILED" then col = C.red end
+	if title == "ESCAPED!" then col = C.green end
+	bannerTitle.Text, bannerSub.Text = title, sub or ""
+	bannerTitle.TextColor3 = col
+	bannerTitle.TextTransparency, bannerSub.TextTransparency = 0, 0
+	bannerTitle.TextSize = 90
+	TweenService:Create(bannerTitle, TweenInfo.new(0.25, Enum.EasingStyle.Back), { TextSize = 64 }):Play()
+	task.delay(2.6, function()
+		if my == bannerToken then
+			TweenService:Create(bannerTitle, TweenInfo.new(0.5), { TextTransparency = 1 }):Play()
+			TweenService:Create(bannerSub, TweenInfo.new(0.5), { TextTransparency = 1 }):Play()
+		end
+	end)
+end
+
+Net.Get("Notify").OnClientEvent:Connect(function(kind, a, b)
+	if kind == "cash" then
+		toast(("+$%s  %s"):format(UI.formatNumber(b or 0), a or ""), C.gold)
+	elseif kind == "banner" then
+		banner(a, b)
+	end
+end)
+
+---------------------------------------------------------------- buttons / hotkeys
+local function call(name, ...)
+	local ok, res = pcall(function(...) return Action:InvokeServer(name, ...) end, ...)
+	return ok and res or { ok = false }
+end
+
+local function seated()
+	local ch = player.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	return hum and hum.SeatPart ~= nil
+end
+
+local carBtn = UI.button(gui, "EXIT CAR [F]", UDim2.fromOffset(150, 38), C.panel2, function()
+	call(seated() and "ExitCar" or "EnterCar")
+end)
+carBtn.TextColor3 = C.text
+carBtn.Position = UDim2.new(1, -166, 1, -60)
+local resetBtn = UI.button(gui, "RESET CAR [R]", UDim2.fromOffset(150, 38), C.panel2, function() call("ResetCar") end)
+resetBtn.TextColor3 = C.text
+resetBtn.Position = UDim2.new(1, -166, 1, -104)
+
+if isTouch then
+	local nitro = UI.button(gui, "NITRO", UDim2.fromOffset(110, 110), C.accent)
+	nitro.AnchorPoint = Vector2.new(1, 1)
+	nitro.Position = UDim2.new(1, -24, 1, -140)
+	UI.corner(nitro, 60)
+	nitro.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then InputState.nitroHeld = true end end)
+	nitro.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then InputState.nitroHeld = false end end)
+	local brake = UI.button(gui, "DRIFT", UDim2.fromOffset(96, 96), C.gold)
+	brake.AnchorPoint = Vector2.new(1, 1)
+	brake.Position = UDim2.new(1, -150, 1, -80)
+	UI.corner(brake, 50)
+	brake.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then InputState.handbrakeHeld = true end end)
+	brake.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then InputState.handbrakeHeld = false end end)
+end
+
+local Menu = require(script.Parent:WaitForChild("Menu"))
+menuBtn.Activated:Connect(function() Menu.Toggle() end)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if input.KeyCode == Enum.KeyCode.G then
+		Menu.Toggle()
+	elseif input.KeyCode == Enum.KeyCode.F then
+		call(seated() and "ExitCar" or "EnterCar")
+	elseif input.KeyCode == Enum.KeyCode.R then
+		call("ResetCar")
+	end
+end)
+
+---------------------------------------------------------------- per-frame
+local camera = workspace.CurrentCamera
+RunService.RenderStepped:Connect(function(dt)
+	camera = workspace.CurrentCamera
+	updateCash()
+
+	local legend = player:GetAttribute("Legend") or 0
+	legendLbl.Text = legend > 0 and ("LEGEND " .. legend) or ""
+	local bu = player:GetAttribute("BoostUntil") or 0
+	local left = bu - workspace:GetServerTimeNow()
+	boostLbl.Text = left > 0 and ("2x CASH  " .. math.floor(left / 60) .. "m " .. math.floor(left % 60) .. "s") or ""
+
+	-- speed
+	local mph = InputState.speed * 0.625
+	speedLbl.Text = tostring(math.floor(mph + 0.5))
+	speedLbl.TextColor3 = InputState.nitroActive and C.accent or C.text
+	nitroFill.Size = UDim2.new(math.clamp(InputState.nitro / InputState.nitroMax, 0, 1), 0, 1, 0)
+	nitroFill.BackgroundColor3 = InputState.nitroActive and C.gold or C.accent
+	speedBox.Visible = InputState.driving
+	carBtn.Text = seated() and "EXIT CAR [F]" or "ENTER CAR [F]"
+
+	local ds = player:GetAttribute("DriftScore") or 0
+	driftLbl.Text = ds > 0 and ("DRIFT  " .. ds) or ""
+
+	-- heat
+	local sc = player:GetAttribute("HeatStars") or 0
+	flash = (math.floor(os.clock() * 4) % 2) == 0
+	for i = 1, 5 do
+		stars[i].TextColor3 = (i <= sc) and (flash and C.red or Color3.fromRGB(70, 130, 255)) or Color3.fromRGB(70, 74, 92)
+	end
+	local unseen = player:GetAttribute("Unseen") or 0
+	if sc > 0 then
+		local remain = math.max(0, 14 - unseen)
+		heatText.Text = unseen > 0.5 and ("LOSING THEM...  " .. math.ceil(remain) .. "s") or "COPS IN PURSUIT"
+		heatText.TextColor3 = unseen > 0.5 and C.green or C.red
+	else
+		heatText.Text = ""
+	end
+	local bust = player:GetAttribute("Bust") or 0
+	bustBack.Visible = bust > 0
+	bustFill.Size = UDim2.new(bust, 0, 1, 0)
+	if bust > 0 then heatText.Text = "BUSTING...  GET MOVING!" heatText.TextColor3 = C.red end
+
+	-- job
+	local jp = player:GetAttribute("JobPos")
+	local ch = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if jp and ch then
+		local hot = player:GetAttribute("JobHot")
+		jobTitle.Text = hot and "HOT DELIVERY" or "DELIVERY"
+		jobTitle.TextColor3 = hot and C.red or C.accent
+		local dist = (Vector3.new(jp.X, 0, jp.Z) - Vector3.new(ch.Position.X, 0, ch.Position.Z)).Magnitude
+		local t = (player:GetAttribute("JobExpires") or 0) - workspace:GetServerTimeNow()
+		jobInfo.Text = ("%d m\nPays $%s\nTime  %ds"):format(math.floor(dist * 0.28), UI.formatNumber(player:GetAttribute("JobReward") or 0), math.max(0, math.floor(t)))
+		jobBox.Visible = true
+		-- arrow relative to camera
+		local dir = Vector3.new(jp.X - ch.Position.X, 0, jp.Z - ch.Position.Z)
+		if dir.Magnitude > 1 and InputState.driving then
+			local look = camera.CFrame.LookVector
+			local ang = math.atan2(dir.X, -dir.Z) - math.atan2(look.X, -look.Z)
+			arrow.Rotation = math.deg(ang)
+			arrow.TextColor3 = hot and C.red or C.gold
+			arrow.Visible = dist > 40
+		else
+			arrow.Visible = false
+		end
+	else
+		jobBox.Visible = false
+		arrow.Visible = false
+	end
+end)
+
+task.defer(setBeacon)
+]]></ProtectedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX22">
+						<Properties>
+							<string name="Name">InputState</string>
+							<ProtectedString name="Source"><![CDATA[-- InputState.lua: tiny shared table between client scripts (touch buttons, HUD readouts).
+return {
+	nitroHeld = false,
+	handbrakeHeld = false,
+	driving = false,
+	speed = 0, -- studs/s
+	top = 150,
+	nitro = 0,
+	nitroMax = 1,
+	nitroActive = false,
+	drifting = false,
+	camera = nil,
+}
+]]></ProtectedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX23">
+						<Properties>
+							<string name="Name">Menu</string>
+							<ProtectedString name="Source"><![CDATA[-- Menu.lua: Dealer / Garage / Upgrades / Shop / Legend.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Net = require(Shared:WaitForChild("Net"))
+local UI = require(script.Parent:WaitForChild("UI"))
+
+local player = Players.LocalPlayer
+local C = UI.C
+local Action = Net.Get("Action")
+
+local Menu = {}
+local gui, root, content, tabBar, msgLbl
+local current = "Dealer"
+local state
+
+local function call(name, ...)
+	local ok, res = pcall(function(...) return Action:InvokeServer(name, ...) end, ...)
+	return ok and res or { ok = false, err = "Connection problem" }
+end
+
+local function say(text, good)
+	if not msgLbl then return end
+	msgLbl.Text = text or ""
+	msgLbl.TextColor3 = good and C.green or C.red
+end
+
+local function refresh()
+	local s = call("GetState")
+	if not s or not s.ok then return end
+	state = s
+	Menu.Render()
+end
+
+local function clear()
+	for _, c in ipairs(content:GetChildren()) do
+		if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
+	end
+end
+
+local function statBar(parent, label, value, max, y, color)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(60, 12), Position = UDim2.fromOffset(10, y), Text = label, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left }, parent)
+	local back, fill = UI.bar(parent, UDim2.fromOffset(120, 8), UDim2.fromOffset(72, y + 2), color or C.accent)
+	fill.Size = UDim2.new(math.clamp(value / max, 0.04, 1), 0, 1, 0)
+end
+
+local CLASS_COLORS = {
+	Starter = C.sub, Compact = C.green, Muscle = Color3.fromRGB(255, 120, 40), Sports = C.accent,
+	Super = C.gold, Hyper = Color3.fromRGB(255, 80, 200), Exclusive = Color3.fromRGB(170, 90, 255),
+}
+
+local function carCard(def, mode, parent)
+	local owned = state.cars[def.id]
+	local card = UI.new("Frame", { BackgroundColor3 = C.panel2, BorderSizePixel = 0, Size = UDim2.fromOffset(215, 188) }, parent)
+	UI.corner(card, 12)
+	UI.stroke(card, CLASS_COLORS[def.class] or C.accent, 1.5, 0.45)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -20, 0, 24), Position = UDim2.fromOffset(10, 8), Text = def.name, Font = Enum.Font.GothamBlack, TextSize = 20, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left }, card)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -20, 0, 14), Position = UDim2.fromOffset(10, 32), Text = def.class:upper(), Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = CLASS_COLORS[def.class] or C.accent, TextXAlignment = Enum.TextXAlignment.Left }, card)
+	statBar(card, "SPEED", def.top, 380, 56, C.accent)
+	statBar(card, "ACCEL", def.accel, 160, 74, C.green)
+	statBar(card, "HANDLING", def.turn * def.grip, 28, 92, C.gold)
+	statBar(card, "NITRO", def.nitro, 6, 110, Color3.fromRGB(255, 120, 200))
+	local equipped = state.equipped == def.id
+	if mode == "Dealer" then
+		if owned then
+			local b = UI.button(card, "OWNED", UDim2.new(1, -20, 0, 34), C.panel)
+			b.Position = UDim2.fromOffset(10, 142)
+			b.TextColor3 = C.sub
+		elseif state.legend < def.legend then
+			local b = UI.button(card, "LEGEND " .. def.legend .. " REQUIRED", UDim2.new(1, -20, 0, 34), C.panel)
+			b.Position = UDim2.fromOffset(10, 142)
+			b.TextColor3 = C.red
+			b.TextSize = 13
+		else
+			local b = UI.button(card, "BUY  $" .. UI.formatNumber(def.price), UDim2.new(1, -20, 0, 34), state.cash >= def.price and C.green or C.panel, function()
+				local r = call("Buy", def.id)
+				say(r.ok and ("Bought " .. def.name .. "!") or r.err, r.ok)
+				refresh()
+			end)
+			b.Position = UDim2.fromOffset(10, 142)
+			if state.cash < def.price then b.TextColor3 = C.sub end
+			if def.robuxProduct then
+				local rb = UI.button(card, "R$", UDim2.fromOffset(44, 34), C.gold, function()
+					local r = call("BuyProduct", def.robuxProduct)
+					say(r.ok and (r.test and "Studio test purchase granted" or "Check the Robux prompt") or r.err, r.ok)
+					refresh()
+				end)
+				rb.Position = UDim2.new(1, -54, 0, 142)
+				b.Size = UDim2.new(1, -74, 0, 34)
+			end
+		end
+	else
+		local b = UI.button(card, equipped and "EQUIPPED" or "DRIVE THIS", UDim2.new(1, -20, 0, 34), equipped and C.panel or C.accent, function()
+			if not equipped then
+				call("Equip", def.id)
+				refresh()
+			end
+		end)
+		b.Position = UDim2.fromOffset(10, 142)
+		if equipped then b.TextColor3 = C.green end
+	end
+end
+
+local function newHolder(count)
+	local rows = math.max(1, math.ceil(count / 3))
+	local h = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(660, rows * 198) }, content)
+	UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(215, 188), CellPadding = UDim2.fromOffset(10, 10), SortOrder = Enum.SortOrder.LayoutOrder }, h)
+	return h
+end
+
+local function renderDealer()
+	content.CanvasSize = UDim2.fromOffset(0, math.ceil(#Config.Cars / 3) * 198 + 20)
+	local h = newHolder(#Config.Cars)
+	for _, def in ipairs(Config.Cars) do
+		carCard(def, "Dealer", h)
+	end
+end
+
+local function renderGarage()
+	local n = 0
+	for _, def in ipairs(Config.Cars) do
+		if state.cars[def.id] then n += 1 end
+	end
+	local h = newHolder(n)
+	for _, def in ipairs(Config.Cars) do
+		if state.cars[def.id] then
+			carCard(def, "Garage", h)
+		end
+	end
+	-- paint row
+	local row = UI.new("Frame", { BackgroundColor3 = C.panel2, BorderSizePixel = 0, Size = UDim2.fromOffset(660, 92) }, content)
+	UI.corner(row, 12)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(300, 22), Position = UDim2.fromOffset(12, 6), Text = "PAINT (free)", Font = Enum.Font.GothamBlack, TextSize = 16, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left }, row)
+	for i, p in ipairs(Config.Paints) do
+		local locked = p.legend > state.legend
+		local sw = UI.new("TextButton", { Size = UDim2.fromOffset(46, 46), Position = UDim2.fromOffset(12 + (i - 1) * 52, 34), BackgroundColor3 = p.color, Text = locked and "🔒" or "", AutoButtonColor = false, TextSize = 20 }, row)
+		UI.corner(sw, 10)
+		if state.paintIndex == i then UI.stroke(sw, C.text, 3, 0) end
+		sw.Activated:Connect(function()
+			local r = call("Paint", i)
+			say(r.ok and ("Painted " .. p.name) or r.err, r.ok)
+			refresh()
+		end)
+	end
+	content.CanvasSize = UDim2.fromOffset(0, math.ceil(n / 3) * 198 + 120)
+end
+
+local function renderUpgrades()
+	local def = Config.CarById[state.equipped]
+	local ups = state.upgrades[def.id] or {}
+	content.CanvasSize = UDim2.fromOffset(0, 400)
+	local head = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(660, 30), Text = "Upgrading: " .. def.name, Font = Enum.Font.GothamBlack, TextSize = 24, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left }, content)
+	for _, kind in ipairs({ "engine", "tires", "nitro" }) do
+		local info = Config.UpgradeKinds[kind]
+		local lvl = ups[kind] or 0
+		local row = UI.new("Frame", { BackgroundColor3 = C.panel2, BorderSizePixel = 0, Size = UDim2.fromOffset(660, 84) }, content)
+		UI.corner(row, 12)
+		UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(300, 26), Position = UDim2.fromOffset(14, 8), Text = info.name:upper(), Font = Enum.Font.GothamBlack, TextSize = 20, TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left }, row)
+		UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(380, 18), Position = UDim2.fromOffset(14, 36), Text = info.desc, Font = Enum.Font.Gotham, TextSize = 14, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left }, row)
+		for i = 1, Config.MaxUpgrade do
+			local pip = UI.new("Frame", { Size = UDim2.fromOffset(34, 10), Position = UDim2.fromOffset(14 + (i - 1) * 40, 62), BackgroundColor3 = i <= lvl and C.gold or Color3.fromRGB(10, 12, 20), BorderSizePixel = 0 }, row)
+			UI.corner(pip, 4)
+		end
+		if lvl >= Config.MaxUpgrade then
+			local b = UI.button(row, "MAXED", UDim2.fromOffset(190, 44), C.panel)
+			b.Position = UDim2.new(1, -204, 0, 20)
+			b.TextColor3 = C.gold
+		else
+			local cost = Config.UpgradeCost(def, kind, lvl)
+			local b = UI.button(row, "UPGRADE  $" .. UI.formatNumber(cost), UDim2.fromOffset(190, 44), state.cash >= cost and C.green or C.panel, function()
+				local r = call("Upgrade", def.id, kind)
+				say(r.ok and (info.name .. " upgraded!") or r.err, r.ok)
+				refresh()
+			end)
+			b.Position = UDim2.new(1, -204, 0, 20)
+			if state.cash < cost then b.TextColor3 = C.sub end
+		end
+	end
+end
+
+local function shopCard(key, item, isPass)
+	local row = UI.new("Frame", { BackgroundColor3 = C.panel2, BorderSizePixel = 0, Size = UDim2.fromOffset(660, 70) }, content)
+	UI.corner(row, 12)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(420, 24), Position = UDim2.fromOffset(14, 8), Text = item.name, Font = Enum.Font.GothamBlack, TextSize = 19, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left }, row)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(440, 32), Position = UDim2.fromOffset(14, 32), Text = item.desc, Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top }, row)
+	local owned = isPass and player:GetAttribute("Pass_" .. key)
+	local label = owned and "OWNED" or ("R$ " .. item.price .. (item.id == 0 and "  (test)" or ""))
+	local b = UI.button(row, label, UDim2.fromOffset(170, 44), owned and C.panel or C.gold, function()
+		if owned then return end
+		local r = call(isPass and "BuyPass" or "BuyProduct", key)
+		if r.ok then
+			say(r.test and "Studio test purchase granted." or "Complete the purchase in the Roblox prompt.", true)
+		else
+			say(r.err or "Unavailable", false)
+		end
+		task.wait(0.4)
+		refresh()
+	end)
+	b.Position = UDim2.new(1, -184, 0, 13)
+	if owned then b.TextColor3 = C.green end
+end
+
+local function renderShop()
+	content.CanvasSize = UDim2.fromOffset(0, (#Config.PassOrder + #Config.ProductOrder) * 78 + 80)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(660, 26), Text = "PASSES (permanent)", Font = Enum.Font.GothamBlack, TextSize = 18, TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left }, content)
+	for _, key in ipairs(Config.PassOrder) do shopCard(key, Config.Passes[key], true) end
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(660, 26), Text = "BOOSTS & PACKS", Font = Enum.Font.GothamBlack, TextSize = 18, TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left }, content)
+	for _, key in ipairs(Config.ProductOrder) do shopCard(key, Config.Products[key], false) end
+end
+
+local function renderLegend()
+	content.CanvasSize = UDim2.fromOffset(0, 640)
+	local lv = state.legend
+	local cost = state.legendCost
+	local top = UI.new("Frame", { BackgroundColor3 = C.panel2, BorderSizePixel = 0, Size = UDim2.fromOffset(660, 150) }, content)
+	UI.corner(top, 12)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(500, 34), Position = UDim2.fromOffset(16, 10), Text = "LEGEND " .. lv, Font = Enum.Font.GothamBlack, TextSize = 30, TextColor3 = C.gold, TextXAlignment = Enum.TextXAlignment.Left }, top)
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(620, 60), Position = UDim2.fromOffset(16, 46), Text = "Rebirth for a permanent +" .. math.floor(Config.LegendBonusPerLevel * 100) .. "% cash per Legend level. Resets cash and upgrades. You KEEP every car, paint and record, and unlock new cars and perks.", Font = Enum.Font.Gotham, TextSize = 15, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top }, top)
+	local b = UI.button(top, state.cash >= cost and ("BECOME LEGEND " .. (lv + 1) .. "  ($" .. UI.formatNumber(cost) .. ")") or ("NEED $" .. UI.formatNumber(cost)), UDim2.fromOffset(360, 44), state.cash >= cost and C.gold or C.panel, function()
+		local r = call("Legend")
+		say(r.ok and "LEGEND UNLOCKED!" or r.err, r.ok)
+		refresh()
+	end)
+	b.Position = UDim2.fromOffset(16, 100)
+	if state.cash < cost then b.TextColor3 = C.sub end
+	local keys = {}
+	for k in pairs(Config.LegendUnlocks) do table.insert(keys, k) end
+	table.sort(keys)
+	for _, k in ipairs(keys) do
+		local reached = lv >= k
+		local row = UI.new("TextLabel", { BackgroundColor3 = C.panel2, BorderSizePixel = 0, Size = UDim2.fromOffset(660, 34), Text = ("   Legend %d:  %s"):format(k, Config.LegendUnlocks[k]), Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = reached and C.green or C.sub, TextXAlignment = Enum.TextXAlignment.Left }, content)
+		UI.corner(row, 8)
+	end
+end
+
+local RENDER = { Dealer = renderDealer, Garage = renderGarage, Upgrades = renderUpgrades, Shop = renderShop, Legend = renderLegend }
+
+function Menu.Render()
+	if not root or not state then return end
+	clear()
+	for _, b in ipairs(tabBar:GetChildren()) do
+		if b:IsA("TextButton") then
+			b.BackgroundColor3 = (b.Name == current) and C.accent or C.panel2
+			b.TextColor3 = (b.Name == current) and Color3.fromRGB(8, 10, 18) or C.text
+		end
+	end
+	RENDER[current]()
+end
+
+local function build()
+	gui = UI.new("ScreenGui", { Name = "NitroMenu", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 20, Enabled = false }, player:WaitForChild("PlayerGui"))
+	root = UI.panel(gui, UDim2.fromOffset(720, 520), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+	root.BackgroundTransparency = 0.04
+	UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(400, 40), Position = UDim2.fromOffset(18, 8), Text = "NITRO STREETS", Font = Enum.Font.GothamBlack, TextSize = 28, TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left }, root)
+	local cashTop = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(240, 40), Position = UDim2.new(1, -310, 0, 8), Text = "", Font = Enum.Font.GothamBlack, TextSize = 26, TextColor3 = C.gold, TextXAlignment = Enum.TextXAlignment.Right }, root)
+	task.spawn(function()
+		while gui.Parent do
+			cashTop.Text = "$" .. UI.formatNumber(player:GetAttribute("Cash") or 0)
+			task.wait(0.2)
+		end
+	end)
+	UI.button(root, "X", UDim2.fromOffset(40, 36), C.red, function() Menu.Close() end).Position = UDim2.new(1, -52, 0, 10)
+	tabBar = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -36, 0, 40), Position = UDim2.fromOffset(18, 54) }, root)
+	UI.new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, tabBar)
+	for _, name in ipairs({ "Dealer", "Garage", "Upgrades", "Shop", "Legend" }) do
+		local b = UI.button(tabBar, name:upper(), UDim2.fromOffset(128, 38), C.panel2, function()
+			current = name
+			say("")
+			refresh()
+		end)
+		b.Name = name
+		b.TextSize = 15
+	end
+	content = UI.new("ScrollingFrame", { Size = UDim2.new(1, -36, 1, -150), Position = UDim2.fromOffset(18, 102), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 6, CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y }, root)
+	UI.new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, content)
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2) }, content)
+	msgLbl = UI.new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, -36, 0, 24), Position = UDim2.new(0, 18, 1, -34), Text = "", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = C.green, TextXAlignment = Enum.TextXAlignment.Left }, root)
+end
+
+function Menu.Open()
+	if not gui then build() end
+	gui.Enabled = true
+	refresh()
+end
+function Menu.Close()
+	if gui then gui.Enabled = false end
+end
+function Menu.Toggle()
+	if gui and gui.Enabled then Menu.Close() else Menu.Open() end
+end
+
+Net.Get("StateChanged").OnClientEvent:Connect(function()
+	if gui and gui.Enabled then refresh() end
+end)
+
+return Menu
+]]></ProtectedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX24">
+						<Properties>
+							<string name="Name">UI</string>
+							<ProtectedString name="Source"><![CDATA[-- UI.lua: small helpers so the HUD/menu code stays readable and consistent.
+local TweenService = game:GetService("TweenService")
+
+local UI = {}
+
+UI.C = {
+	bg = Color3.fromRGB(12, 14, 24),
+	panel = Color3.fromRGB(22, 26, 42),
+	panel2 = Color3.fromRGB(32, 38, 60),
+	accent = Color3.fromRGB(0, 214, 255),
+	gold = Color3.fromRGB(255, 196, 46),
+	red = Color3.fromRGB(255, 64, 84),
+	green = Color3.fromRGB(70, 230, 130),
+	text = Color3.fromRGB(240, 244, 255),
+	sub = Color3.fromRGB(150, 160, 190),
+}
+
+function UI.new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props or {}) do
+		o[k] = v
+	end
+	if parent then o.Parent = parent end
+	return o
+end
+
+function UI.corner(parent, r)
+	return UI.new("UICorner", { CornerRadius = UDim.new(0, r or 10) }, parent)
+end
+
+function UI.stroke(parent, color, thickness, transparency)
+	return UI.new("UIStroke", { Color = color or UI.C.accent, Thickness = thickness or 1.5, Transparency = transparency or 0.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, parent)
+end
+
+function UI.panel(parent, size, pos, anchor)
+	local f = UI.new("Frame", {
+		Size = size, Position = pos or UDim2.new(), AnchorPoint = anchor or Vector2.zero,
+		BackgroundColor3 = UI.C.panel, BackgroundTransparency = 0.12, BorderSizePixel = 0,
+	}, parent)
+	UI.corner(f, 12)
+	UI.stroke(f, UI.C.accent, 1.5, 0.65)
+	return f
+end
+
+function UI.label(parent, text, size, color, font, alignX)
+	return UI.new("TextLabel", {
+		BackgroundTransparency = 1, Text = text, TextSize = size or 18, TextColor3 = color or UI.C.text,
+		Font = font or Enum.Font.GothamBold, TextXAlignment = alignX or Enum.TextXAlignment.Left,
+		Size = UDim2.new(1, 0, 0, (size or 18) + 6),
+	}, parent)
+end
+
+function UI.button(parent, text, size, color, onClick)
+	local b = UI.new("TextButton", {
+		Size = size, BackgroundColor3 = color or UI.C.accent, Text = text, TextColor3 = Color3.fromRGB(8, 10, 18),
+		Font = Enum.Font.GothamBlack, TextSize = 16, AutoButtonColor = false, BorderSizePixel = 0,
+	}, parent)
+	UI.corner(b, 9)
+	local base = b.BackgroundColor3
+	b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.1), { BackgroundColor3 = base:Lerp(Color3.new(1, 1, 1), 0.2) }):Play() end)
+	b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.1), { BackgroundColor3 = b:GetAttribute("Base") or base }):Play() end)
+	b.MouseButton1Down:Connect(function() TweenService:Create(b, TweenInfo.new(0.06), { Size = size - UDim2.fromOffset(4, 3) }):Play() end)
+	b.MouseButton1Up:Connect(function() TweenService:Create(b, TweenInfo.new(0.08), { Size = size }):Play() end)
+	if onClick then b.Activated:Connect(onClick) end
+	return b
+end
+
+function UI.formatNumber(n)
+	n = math.floor(n + 0.5)
+	local s = tostring(n)
+	local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	if out:sub(1, 1) == "," then out = out:sub(2) end
+	return out
+end
+
+function UI.bar(parent, size, pos, fill, bg)
+	local back = UI.new("Frame", { Size = size, Position = pos or UDim2.new(), BackgroundColor3 = bg or Color3.fromRGB(10, 12, 20), BorderSizePixel = 0 }, parent)
+	UI.corner(back, 6)
+	local f = UI.new("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = fill or UI.C.accent, BorderSizePixel = 0 }, back)
+	UI.corner(f, 6)
+	return back, f
+end
+
+return UI
+]]></ProtectedString>
+						</Properties>
+					</Item>
+					<Item class="LocalScript" referent="RBX25">
+						<Properties>
+							<string name="Name">WheelFX</string>
+							<ProtectedString name="Source"><![CDATA[-- WheelFX.client.lua: wheel spin/steer, tire smoke, nitro flames and engine pitch for EVERY car.
+local RunService = game:GetService("RunService")
+local CollectionService = game:GetService("CollectionService")
+
+local cars = {}
+
+local function setup(model)
+	if cars[model] then return end
+	local entry = { model = model, spin = 0, yaw = 0, welds = {}, smoke = {}, flames = {} }
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("Weld") and d:GetAttribute("Offset") then
+			table.insert(entry.welds, d)
+		elseif d:IsA("ParticleEmitter") then
+			if d.Name == "Smoke" then table.insert(entry.smoke, d) end
+			if d.Name == "NitroFlame" then table.insert(entry.flames, d) end
+		end
+	end
+	cars[model] = entry
+end
+
+for _, m in ipairs(CollectionService:GetTagged("Car")) do task.defer(setup, m) end
+CollectionService:GetInstanceAddedSignal("Car"):Connect(function(m) task.delay(0.2, setup, m) end)
+CollectionService:GetInstanceRemovedSignal("Car"):Connect(function(m) cars[m] = nil end)
+
+RunService.RenderStepped:Connect(function(dt)
+	for model, e in pairs(cars) do
+		local ch = model.PrimaryPart
+		if not model.Parent or not ch then
+			cars[model] = nil
+		else
+			local v = ch.AssemblyLinearVelocity
+			local cf = ch.CFrame
+			local fwd = v:Dot(cf.LookVector)
+			local lat = math.abs(v:Dot(cf.RightVector))
+			local av = ch.AssemblyAngularVelocity.Y
+			local radius = model:GetAttribute("WheelR") or 1.2
+			e.spin -= fwd / radius * dt
+			local targetYaw = math.clamp(av * 0.2, -0.5, 0.5) * (fwd >= 0 and 1 or -1)
+			e.yaw += (targetYaw - e.yaw) * math.min(1, dt * 12)
+			for _, w in ipairs(e.welds) do
+				local off = w:GetAttribute("Offset")
+				if w:GetAttribute("Front") then
+					w.C0 = CFrame.new(off) * CFrame.Angles(0, e.yaw, 0) * CFrame.Angles(e.spin, 0, 0)
+				else
+					w.C0 = CFrame.new(off) * CFrame.Angles(e.spin, 0, 0)
+				end
+			end
+			local smokeRate = (lat > 16 and v.Magnitude > 40) and math.clamp((lat - 14) * 2.2, 0, 70) or 0
+			for _, s in ipairs(e.smoke) do
+				s.Rate = smokeRate
+				s.Enabled = smokeRate > 0
+			end
+			local top = model:GetAttribute("Top") or 150
+			local flame = fwd > top * 1.05
+			for _, f in ipairs(e.flames) do
+				f.Rate = flame and 90 or 0
+				f.Enabled = flame
+			end
+			local engine = ch:FindFirstChild("Engine")
+			if engine then
+				engine.PlaybackSpeed = 0.55 + math.clamp(v.Magnitude / top, 0, 1.4) * 1.5
+			end
+		end
+	end
+end)
+]]></ProtectedString>
+						</Properties>
+					</Item>
+				</Item>
+			</Item>
+			<Item class="StarterCharacterScripts" referent="RBX27">
+				<Properties>
+					<string name="Name">StarterCharacterScripts</string>
+				</Properties>
+			</Item>
+	</Item>
+</roblox>
